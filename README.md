@@ -9,13 +9,20 @@ Oduo does two things, **entirely on your computer**. No audio or text leaves the
    highlighted on the page. Uses [Supertonic 3](https://github.com/supertone-oss-archive/supertonic)
    (99M-parameter open TTS model, 31 languages, about 5× faster than real time on a laptop CPU).
 
-| | Transcribe meetings | Read aloud |
-| --- | --- | --- |
-| macOS menu bar app | ✓ Teams, Zoom, Webex, Slack, FaceTime, browsers | ✓ selected text in any app, clipboard |
-| Chrome, Edge (extension) | ✓ Google Meet / any tab | ✓ articles, selections |
-| Firefox (extension) | – | ✓ articles, selections |
-| Safari (extension, built with Xcode) | – | ✓ articles, selections |
-| Windows (server + Edge/Chrome/Firefox extension) | – | ✓ articles, selections |
+| | Transcribe meetings | Read aloud | Status |
+| --- | --- | --- | --- |
+| macOS menu bar app | ✓ Teams, Zoom, Webex, Slack, FaceTime, browsers | ✓ selected text in any app, clipboard | Tested |
+| Chrome, Edge (extension) | ✓ Google Meet / any tab | ✓ articles, selections | Tested in Chrome |
+| Firefox (extension) | – | ✓ articles, selections | Experimental: builds, not yet tested in Firefox |
+| Safari (extension, built with Xcode) | – | ✓ articles, selections | Experimental: builds, not yet tested in Safari |
+| Windows (server + Edge/Chrome/Firefox extension) | – | ✓ articles, selections | Experimental: scripts untested |
+
+Oduo is built from source; there is no signed download yet.
+
+<p>
+  <img src="docs/images/setup-guide.png" alt="Oduo's first-run setup guide on macOS: allow Accessibility for read aloud, Screen &amp; System Audio Recording and Microphone for transcription, and load the browser extension." width="430">
+  <img src="docs/audit/captures/read-playing-500-dark.jpg" alt="The Oduo browser extension panel reading an article aloud, with play, pause, previous and next sentence, speed and voice controls." width="380">
+</p>
 
 ```
  Teams / Zoom app ──ScreenCaptureKit──┐                   ┌─► Whistle (STT) ──► ~/Documents/Oduo Transcripts/*.md
@@ -183,7 +190,14 @@ sentence or paragraph). Replies come in request order: `{"type":"audio","id":…
 WAV frame (16-bit mono 44.1 kHz), or `{"type":"error","id":…}`. `{"type":"cancel","id":"…"}` drops one queued
 request, `{"type":"cancel"}` all of them.
 
+## Privacy and security
+
+Audio and text stay on your computer. See [SECURITY.md](SECURITY.md) for what the local server accepts and how to
+report a problem.
+
 ## Notes and licenses
+
+- Oduo itself is released under the [MIT License](LICENSE).
 
 - Cactus sends anonymous usage counts by default; this project sets `CACTUS_TELEMETRY=0`.
 - Models are fetched from Hugging Face on first setup: Whistle into `~/.cache/cactus`, Supertonic 3 (pinned
