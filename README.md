@@ -2,6 +2,10 @@
 
 Oduo does two things, **entirely on your computer**. No audio or text leaves the machine.
 
+<a href="product-teaser/teaser.mp4"><img src="docs/images/teaser.gif" width="720" alt="15-second teaser: the Oduo menu bar app on a Mac starts transcribing, the Live Transcript window fills with a colleague's words, the saved Markdown file opens, a sentence is selected and Oduo reads it aloud. Captions: Runs on your Mac. No cloud. No account. Open source."></a>
+
+*[Watch with sound](product-teaser/teaser.mp4) (15 s, Oduo's own voice).*
+
 1. **Transcribe meetings**: live text of Microsoft Teams, Google Meet, Zoom or any call, labelled **Me** (your mic)
    and **Others** (the call), saved as Markdown while the meeting runs. Uses
    [Cactus Whistle](https://cactuscompute.com/blog/whistle) (17 MB open speech model, Apache-2.0). macOS and Windows.

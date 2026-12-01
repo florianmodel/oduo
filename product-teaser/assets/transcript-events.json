@@ -1,0 +1,119 @@
+[
+ {
+  "t": -0.998,
+  "type": "ready",
+  "meeting": "teaser",
+  "file": "/private/tmp/claude-501/-Users-flo--claude-spares-spare-Fd3asi/8bc2bf5c-3de8-460d-a588-2e665239e1f7/scratchpad/oduo-out/2026-12-01 20-06 Weekly sync.md"
+ },
+ {
+  "t": 1.11,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ },
+ {
+  "t": 2.134,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": "Okay, quick recap."
+ },
+ {
+  "t": 3.143,
+  "type": "final",
+  "speaker": "Others",
+  "start": 1.12,
+  "text": "Okay, quick recap.",
+  "new_line": true,
+  "language": "en"
+ },
+ {
+  "t": 3.143,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": "We ship the update on"
+ },
+ {
+  "t": 4.144,
+  "type": "final",
+  "speaker": "Others",
+  "start": 2.32,
+  "text": "We ship the update on",
+  "new_line": false,
+  "language": "en"
+ },
+ {
+  "t": 4.144,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": "Friday."
+ },
+ {
+  "t": 5.145,
+  "type": "final",
+  "speaker": "Others",
+  "start": 3.12,
+  "text": "Friday.",
+  "new_line": false,
+  "language": "en"
+ },
+ {
+  "t": 5.145,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ },
+ {
+  "t": 6.151,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": "Can somebody read the notes?"
+ },
+ {
+  "t": 7.166,
+  "type": "final",
+  "speaker": "Others",
+  "start": 5.2,
+  "text": "Can somebody read the",
+  "new_line": false,
+  "language": "en"
+ },
+ {
+  "t": 7.166,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": "notes back to me later?"
+ },
+ {
+  "t": 8.17,
+  "type": "final",
+  "speaker": "Others",
+  "start": 6.0,
+  "text": "notes back to me later?",
+  "new_line": false,
+  "language": "en"
+ },
+ {
+  "t": 8.17,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ },
+ {
+  "t": 9.158,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ },
+ {
+  "t": 9.975,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ },
+ {
+  "t": 9.975,
+  "type": "partial",
+  "speaker": "Others",
+  "pending": ""
+ }
+]

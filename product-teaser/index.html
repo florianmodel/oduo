@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Oduo teaser</title>
+<style>
+  /* Local macOS system faces (rendered on a Mac; not redistributed). */
+  @font-face { font-family: "NY"; src: url("file:///System/Library/Fonts/NewYork.ttf"); }
+  :root {
+    --ink: #1d1d1f; --muted: #6e6e73;
+    --sel: #b3d7ff;
+    --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #e9e6e1; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--ui); color: var(--ink); }
+  .abs { position: absolute; will-change: transform, opacity; }
+
+  /* Desktop: soft daylight wallpaper (CSS only), fine grain */
+  #wall { inset: 0; position: absolute;
+    background:
+      radial-gradient(1200px 700px at 78% 18%, rgba(255,255,255,.75), rgba(255,255,255,0) 70%),
+      radial-gradient(900px 600px at 12% 92%, #e8d3bd 0%, rgba(232,211,189,0) 70%),
+      linear-gradient(165deg, #cfdbe6 0%, #dfe3e4 45%, #eadfd2 100%); }
+  #grain { inset: 0; position: absolute; opacity: .22; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='7'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .35 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  #world { position: absolute; inset: 0; transform-origin: 62% 40%; }
+
+  /* Menu bar (mock) */
+  #bar { left: 0; top: 0; width: 1920px; height: 48px; background: rgba(250,250,252,.62);
+         backdrop-filter: blur(24px) saturate(1.4); display: flex; align-items: center; justify-content: flex-end;
+         gap: 30px; padding: 0 36px; font: 500 23px/1 var(--ui); color: #1d1d1f; }
+  #bar .item { display: flex; align-items: center; height: 38px; }
+  #oduoItem { position: relative; width: 52px; justify-content: center; border-radius: 7px; }
+  #oduoItem.on { background: rgba(0,0,0,.1); }
+  #oduoItem img { position: absolute; height: 30px; width: auto; opacity: 0; }
+  #bar svg { display: block; }
+
+  /* Windows */
+  .win { border-radius: 22px; overflow: hidden; background: #fff;
+         box-shadow: 0 0 0 1px rgba(0,0,0,.09), 0 22px 60px rgba(30,30,40,.22), 0 4px 14px rgba(30,30,40,.08); }
+  .titlebar { height: 56px; background: #f4f4f5; border-bottom: 1px solid #e3e3e6; display: flex; align-items: center;
+              justify-content: center; position: relative; font: 600 23px/1 var(--ui); color: #3a3a3c; }
+  .lights { position: absolute; left: 22px; top: 19px; display: flex; gap: 14px; }
+  .lights i { width: 18px; height: 18px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+
+  #live { left: 140px; top: 190px; width: 920px; }
+  #live .body { position: relative; width: 920px; height: 500px; }
+  #live .body img { position: absolute; inset: 0; width: 920px; height: 500px; opacity: 0; }
+
+  #editor { left: 140px; top: 190px; width: 920px; }
+  #editor .body { padding: 34px 40px; font: 27px/1.6 var(--mono); color: #1d1d1f; height: 500px; white-space: pre-wrap; }
+  #editor .w { border-radius: 0; }
+
+  #menu { left: 1200px; top: 58px; width: 680px; border-radius: 22px; overflow: hidden; background: #fff;
+          box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 18px 50px rgba(30,30,40,.22); transform-origin: 60% 0; }
+  #menu img { position: absolute; left: 0; top: 0; width: 680px; opacity: 0; }
+
+  #cursor { left: 0; top: 0; width: 36px; height: 53px; transform-origin: 3px 3px; }
+  #keys { left: 140px; top: 780px; display: flex; gap: 10px; align-items: center; }
+  .key { min-width: 76px; height: 72px; padding: 0 20px; border-radius: 14px; background: #fff; display: flex; align-items: center;
+         justify-content: center; font: 500 31px/1 var(--ui); color: #3a3a3c;
+         box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 3px 0 rgba(0,0,0,.12), 0 8px 20px rgba(30,30,40,.12); }
+
+  /* Copy beats: one slot, aligned to the window's left edge */
+  .beat { left: 140px; top: 800px; font: 400 92px/1.05 "NY", "New York", Georgia, serif; letter-spacing: -.012em; color: var(--ink); opacity: 0; }
+
+  /* End card */
+  #end { inset: 0; position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; }
+  #end img { width: 168px; height: 168px; }
+  #end .name { margin-top: 26px; font: 600 112px/1 -apple-system, "SF Pro Display", sans-serif; letter-spacing: -.03em; }
+  #end .url { margin-top: 26px; font: 400 32px/1 var(--mono); color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="world">
+    <div id="wall"></div><div id="grain"></div>
+
+    <!-- Live Transcript window: real SwiftUI content (mac-render), mock title bar -->
+    <div id="live" class="abs win">
+      <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>Live Transcript</div>
+      <div class="body" id="liveBody"></div>
+    </div>
+
+    <!-- The saved Markdown file in a plain text editor (mock window, real file contents) -->
+    <div id="editor" class="abs win">
+      <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>2026-12-01 Weekly sync.md</div>
+      <div class="body" id="edBody"></div>
+    </div>
+
+    <div id="keys" class="abs"><div class="key">⌥</div><div class="key">esc</div></div>
+
+    <!-- Oduo menu bar window: real SwiftUI frames -->
+    <div id="menu" class="abs"></div>
+
+    <div id="bar" class="abs">
+      <div class="item" id="oduoItem">
+        <img id="icIdle" src="mac-render/shots/icon-idle.png" alt="">
+        <img id="icRec" src="mac-render/shots/icon-rec.png" alt="">
+        <img id="icPlay" src="mac-render/shots/icon-play.png" alt="">
+      </div>
+      <div class="item"><svg width="29" height="22" viewBox="0 0 24 18"><path d="M12 16.5l3.2-3.6a4.6 4.6 0 0 0-6.4 0z M5.6 9.8a9.2 9.2 0 0 1 12.8 0l-1.9 2.1a6.5 6.5 0 0 0-9 0z M2.2 6.3a14 14 0 0 1 19.6 0L19.9 8.4a11.3 11.3 0 0 0-15.8 0z" fill="#1d1d1f"/></svg></div>
+      <div class="item"><svg width="40" height="19" viewBox="0 0 34 16"><rect x=".75" y=".75" width="28.5" height="14.5" rx="4" fill="none" stroke="#1d1d1f" stroke-opacity=".45" stroke-width="1.5"/><rect x="3" y="3" width="21" height="10" rx="2" fill="#1d1d1f"/><path d="M31 5.5v5a2.4 2.4 0 0 0 0-5z" fill="#1d1d1f" fill-opacity=".45"/></svg></div>
+      <div class="item">Tue 1 Dec&nbsp;&nbsp;9:41</div>
+    </div>
+
+    <div id="b1" class="abs beat">Runs on your Mac.</div>
+    <div id="b2" class="abs beat">No cloud. No account.</div>
+    <div id="b3" class="abs beat">Open source.</div>
+
+    <svg id="cursor" class="abs" viewBox="0 0 30 44"><path d="M3 3 L3 34 L10.5 27 L15.5 39 L20.5 37 L15.6 25.4 L25.5 25.4 Z" fill="#000" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>
+  </div>
+
+  <div id="end">
+    <img src="assets/oduo-icon-512.png" alt="">
+    <div class="name">Oduo</div>
+    <div class="url">github.com/florianmodel/oduo</div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+// motion tokens (designer-skills/motion-system): decelerate in, accelerate out, standard for moves
+const bez = (p1x, p1y, p2x, p2y) => (x) => {
+  let lo = 0, hi = 1, u = x;
+  for (let i = 0; i < 24; i++) { u = (lo + hi) / 2; const bx = 3*p1x*u*(1-u)**2 + 3*p2x*u*u*(1-u) + u**3; if (bx < x) lo = u; else hi = u; }
+  return 3*p1y*u*(1-u)**2 + 3*p2y*u*u*(1-u) + u**3;
+};
+const decel = bez(0, 0, .2, 1), accel = bez(.3, 0, 1, .3), standard = bez(.2, 0, 0, 1);
+const IN = .3, OUT = .2;
+const set = (el, { x = 0, y = 0, s = 1, o = 1 } = {}) => { el.style.transform = `translate(${x}px,${y}px) scale(${s})`; el.style.opacity = o; };
+const appear = (t, a, b) => Math.min(decel(prog(t, a, a + IN)), 1 - accel(prog(t, b - OUT, b)));
+
+// ---------- assets
+const pad = (n) => String(n).padStart(2, '0');
+const mk = (parent, src) => { const im = new Image(); im.src = src; im.alt = ''; parent.appendChild(im); return im; };
+const liveImgs = Array.from({ length: 14 }, (_, i) => mk($('liveBody'), `mac-render/shots/transcript-${pad(i)}.png`));
+const LIVE_T = [0, 1.11, 2.134, 3.143, 3.143, 4.144, 4.144, 5.145, 5.145, 6.151, 7.166, 7.166, 8.17, 8.17]; // transcript-log.json
+const menuImgs = {};
+for (const k of ['idle', 'saved', 'read-playing', 'read-loading', ...Array.from({ length: 13 }, (_, i) => 'rec-' + pad(i))])
+  menuImgs[k] = mk($('menu'), `mac-render/shots/menu-${k}.png`);
+const MENU_H = { idle: 616, saved: 666, 'read-playing': 524, 'read-loading': 524 }; // @2x px
+const menuH = (k) => (MENU_H[k] ?? 666);
+
+// Editor text: the Markdown file the server saved for this fixture meeting.
+const SENT = 'Can somebody read the notes back to me later?';
+$('edBody').innerHTML =
+  '# Weekly sync\n\n*Tuesday, 01 December 2026, 20:06 · transcribed locally with Cactus Whistle*\n\n' +
+  '**[00:01] Others:** Okay, quick recap. We ship the update on Friday. ' +
+  SENT.split(' ').map((w, i, a) => `<span class="w">${w}${i < a.length - 1 ? ' ' : ''}</span>`).join('');
+const words = [...document.querySelectorAll('#edBody .w')];
+
+// ---------- timeline (seconds)
+const START_CLICK = .75, REC_AT = .82, LIVE_IN = .95, SPEED = 1.55;
+const STOP_CLICK = 6.45, MENU_CLOSE = 6.85, SWAP = 7.0;
+const SEL_A = 7.5, SEL_B = 8.05, KEYS_AT = 8.25, VOICE_AT = 8.45, ICON_CLICK = 9.0, MENU2 = 9.06;
+const FADE_ALL = 12.55, END_IN = 13.05;
+const START_BTN = [1540, 486], STOP_BTN = [1540, 486];
+const icR = () => $('oduoItem').getBoundingClientRect();
+let ICON = [0, 0];
+
+// Positions measured in the unscaled world (the world's push-in is applied on top).
+const wordBox = (w) => { const r = w.getBoundingClientRect(), s = worldScale; const ox = 1920 * .62, oy = 1080 * .40;
+  return { left: (r.left - ox) / s + ox, top: (r.top - oy) / s + oy, width: r.width / s, height: r.height / s }; };
+let worldScale = 1;
+
+function cursorAt(t) {
+  ICON = [icR().left + 26, icR().top + 22];
+  const a = wordBox(words[0]), b = wordBox(words[words.length - 1]);
+  const selStart = [a.left - 2, a.top + a.height * .55], selEnd = [b.left + b.width + 2, b.top + b.height * .55];
+  const k = [[0, 980, 700], [.15, 980, 700], [.68, ...START_BTN], [1.4, ...START_BTN], [2.2, 1130, 800],
+             [5.9, 1130, 800], [6.4, ...STOP_BTN], [6.95, ...STOP_BTN], [7.4, ...selStart], [SEL_A, ...selStart],
+             [8.5, ...selEnd], [8.95, ...ICON], [10.2, ...ICON], [10.9, 1120, 860], [20, 1120, 860]];
+  if (t >= SEL_A && t <= SEL_B) {           // the drag follows the words as they get selected
+    const p = prog(t, SEL_A, SEL_B) * words.length, i = Math.min(words.length - 1, Math.floor(p));
+    const r = wordBox(words[i]);
+    return [r.left + r.width * Math.min(1, p - i), r.top + r.height * .55];
+  }
+  if (t > SEL_B && t < 8.5) return selEnd;
+  for (let i = 0; i < k.length - 1; i++) {
+    const [ta, xa, ya] = k[i], [tb, xb, yb] = k[i + 1];
+    if (t >= ta && t < tb) { const e = standard(prog(t, ta, tb)); return [xa + (xb - xa) * e, ya + (yb - ya) * e]; }
+  }
+  return [k.at(-1)[1], k.at(-1)[2]];
+}
+
+function renderAt(t) {
+  const clear = accel(prog(t, FADE_ALL, FADE_ALL + .45));
+  worldScale = 1;
+  $('world').style.transform = 'none';
+
+  // menu bar icon state
+  const iconState = t >= VOICE_AT - .2 && t < 11.0 ? 'Play' : (t >= REC_AT && t < STOP_CLICK + .05 ? 'Rec' : 'Idle');
+  for (const s of ['Idle', 'Rec', 'Play']) $('ic' + s).style.opacity = s === iconState ? 1 : 0;
+
+  // menu window: open at start, closes after Stop, reopens on the icon click
+  let key = 'idle';
+  const meetingT = Math.max(0, (t - REC_AT) * SPEED);
+  if (t >= REC_AT) key = 'rec-' + pad(clamp(Math.floor(meetingT), 0, 12));
+  if (t >= STOP_CLICK + .05) key = 'saved';
+  if (t >= MENU2) key = t < VOICE_AT + .05 ? 'read-loading' : 'read-playing';
+  for (const [k, im] of Object.entries(menuImgs)) im.style.opacity = k === key ? 1 : 0;
+  $('menu').style.height = menuH(key) + 'px';
+  const menuOpen = t < MENU_CLOSE ? 1 - accel(prog(t, MENU_CLOSE - .15, MENU_CLOSE))
+                 : t >= MENU2 ? decel(prog(t, MENU2, MENU2 + .18)) : 0;
+  set($('menu'), { o: menuOpen * (1 - clear), s: .985 + .015 * menuOpen });
+  $('oduoItem').classList.toggle('on', menuOpen > .5 && clear < .5);
+  const press = (c) => (t >= c && t < c + .12 ? .88 : 1);
+  $('menu').style.filter = `brightness(${Math.min(press(START_CLICK), press(STOP_CLICK))})`;
+
+  // Live Transcript window: opens after Start; real frames follow the server events
+  const liveO = Math.min(decel(prog(t, LIVE_IN, LIVE_IN + IN)), 1 - accel(prog(t, SWAP, SWAP + OUT)));
+  set($('live'), { s: .97 + .03 * decel(prog(t, LIVE_IN, LIVE_IN + IN)), o: liveO });
+  let li = 0; LIVE_T.forEach((lt, i) => { if (meetingT >= lt) li = i; });
+  liveImgs.forEach((im, i) => { im.style.opacity = i === li ? 1 : 0; });
+
+  // Editor: the saved file; the sentence gets selected, then read
+  const edIn = decel(prog(t, SWAP + OUT + .05, SWAP + OUT + .05 + IN));  // strictly after the live window is gone
+  set($('editor'), { s: .97 + .03 * edIn, o: Math.min(edIn, 1 - clear) });
+  const sp = prog(t, SEL_A, SEL_B) * words.length;
+  words.forEach((w, i) => { w.style.background = sp > i ? 'var(--sel)' : 'transparent'; });
+
+  // ⌥ esc
+  set($('keys'), { y: (1 - decel(prog(t, KEYS_AT, KEYS_AT + IN))) * 12, o: appear(t, KEYS_AT, KEYS_AT + 1.2) });
+  const keyDown = t >= KEYS_AT + .15 && t < KEYS_AT + .3;
+  [...$('keys').children].forEach((k) => { k.style.transform = keyDown ? 'translateY(3px)' : 'none'; });
+
+  // copy beats, one slot
+  const beat = (el, a, b) => set(el, { y: (1 - decel(prog(t, a, a + .4))) * 18, o: Math.min(decel(prog(t, a, a + .4)), 1 - accel(prog(t, b - .25, b))) });
+  beat($('b1'), 2.1, 6.3);
+  beat($('b2'), 9.4, 11.4);
+  beat($('b3'), 11.55, FADE_ALL + .3);
+
+  // cursor
+  const [cx, cy] = cursorAt(t);
+  const down = [START_CLICK, STOP_CLICK, ICON_CLICK].some((c) => t >= c && t < c + .1) || (t >= SEL_A && t <= SEL_B);
+  set($('cursor'), { x: cx - 3, y: cy - 3, s: down ? .9 : 1, o: 1 - prog(t, 12.0, 12.3) });
+
+  // clear the desktop for the end card
+  $('bar').style.opacity = 1 - clear;
+  $('live').style.opacity = liveO * (1 - clear);
+  const e = decel(prog(t, END_IN, END_IN + .5));
+  $('end').style.opacity = e;
+  $('end').style.transform = `translateY(${(1 - e) * 16}px)`;
+}
+
+window.teaser = { width: 1920, height: 1080, duration: 15, fps: 30, renderAt };
+renderAt(0);
+</script>
+</body>
+</html>
