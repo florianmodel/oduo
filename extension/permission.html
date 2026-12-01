@@ -1,7 +1,23 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oduo: microphone access</title>
-<style>body{font:15px system-ui;max-width:520px;margin:80px auto;padding:0 16px;color:#1f1f1f}@media(prefers-color-scheme:dark){body{background:#1e1f22;color:#e8eaed}}</style>
+<style>
+body{font:15px/1.5 system-ui;max-width:520px;margin:80px auto;padding:0 16px;color:#1f1f1f;background:#fff}
+@media(prefers-color-scheme:dark){body{background:#1e1f22;color:#e8eaed}}
+button{font:inherit;padding:6px 14px;min-height:32px;margin-right:8px}
+:focus-visible{outline:3px solid #1a4fd6;outline-offset:2px}
+@media(prefers-color-scheme:dark){:focus-visible{outline-color:#8ab4f8}}
+</style>
+</head>
+<body>
+<main>
 <h1>Allow microphone</h1>
-<p id="msg">Chrome will ask for microphone access. Oduo uses it only to transcribe your own voice ("Me"), locally.</p>
+<p id="msg" role="status">Chrome will ask for microphone access. Oduo uses it only to transcribe your own voice ("Me"), locally.</p>
+<p><button id="retry" hidden>Try again</button><button id="close" hidden>Close this tab</button></p>
+</main>
 <script src="permission.js"></script>
+</body>
+</html>

@@ -326,7 +326,7 @@
     const css =
       `::highlight(${HL_NAME}){background-color:#ffd54f;color:#000;text-decoration:underline;` +
       `text-decoration-thickness:2px;text-underline-offset:2px}` +
-      `@media (forced-colors:active){::highlight(${HL_NAME}){background-color:Highlight;color:HighlightText}}`;
+      `@media (forced-colors:active){::highlight(${HL_NAME}){background-color:Mark;color:MarkText}}`;
     try {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(css);
@@ -368,7 +368,7 @@
     const rect = range.getBoundingClientRect();
     const vh = innerHeight || document.documentElement.clientHeight;
     if (rect.height && rect.top >= vh * 0.08 && rect.bottom <= vh * 0.92) return; // already comfortably visible
-    const behavior = reducedMotion() ? "auto" : "smooth";
+    const behavior = reducedMotion() ? "instant" : "smooth";
     const anchor = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
     if (anchor && rect.height < vh * 0.6) anchor.scrollIntoView({ block: "center", inline: "nearest", behavior });
     else (block || anchor)?.scrollIntoView({ block: "start", inline: "nearest", behavior });

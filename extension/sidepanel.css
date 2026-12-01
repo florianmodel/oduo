@@ -38,13 +38,19 @@ button:hover:not(:disabled) { border-color: var(--fg); }
 button.primary { background: var(--btn); color: var(--on-accent); border-color: transparent; font-weight: 600; padding: 7px 12px; }
 button.primary.rec { background: var(--rec); }
 button.link { border: none; background: none; color: var(--link); padding: 0; min-height: 24px; text-align: left; text-decoration: underline; justify-content: flex-start; }
-button:disabled { opacity: .55; cursor: default; }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.spin { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border: 2px solid var(--line);
+  border-top-color: var(--accent); border-radius: 50%; animation: oduo-spin 0.9s linear infinite; }
+@keyframes oduo-spin { to { transform: rotate(360deg); } }
 button svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
 
 .notice { margin: 0 12px 12px; padding: 10px 12px; border: 2px solid var(--err); border-radius: 6px; background: var(--err-bg); color: var(--fg); }
 .notice p { margin: 0 0 8px; }
-.notice p:last-child, .notice button:only-child { margin-bottom: 0; }
-.notice p::before { content: "Problem: "; font-weight: 700; color: var(--err); }
+.notice > p:last-child, .notice button:only-child { margin-bottom: 0; }
+#rd-error-text::before { content: "Problem: "; font-weight: 700; color: var(--err); }
+.notice button { margin-right: 6px; }
+.notice .hint { margin: 8px 0 0; }
+.hint-pad { margin: 0; padding: 0 12px 8px; }
 
 .now { margin: 0 12px 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .source { margin: 0 0 6px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -73,9 +79,10 @@ kbd { font: inherit; font-size: 11px; border: 1px solid var(--field-line); borde
 code { font-size: 12px; }
 input:not([type]), select { font: inherit; padding: 5px 7px; min-height: 32px; border: 1px solid var(--field-line); border-radius: 6px; background: var(--bg); color: var(--fg); }
 
-#status { padding: 0 12px; color: var(--muted); font-size: 12px; }
-#status:not(:empty) { padding: 8px 12px; border-bottom: 1px solid var(--line); }
-#status.error { color: var(--err); font-weight: 600; }
+.stat { padding: 0 12px; color: var(--muted); font-size: 12px; }
+.stat:not(:empty) { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.stat.error { color: var(--err); font-weight: 600; }
+.stat.error:not(:empty)::before { content: "Problem: "; }
 .transcript { flex: 1; min-height: 120px; overflow-y: auto; padding: 12px; }
 .empty { color: var(--muted); text-align: center; margin-top: 40px; }
 .line { margin-bottom: 12px; }
@@ -89,6 +96,7 @@ footer { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border
 
 @media (forced-colors: active) {
   button.primary, .tab[aria-selected="true"] { border: 2px solid ButtonText; }
+  .spin { border-color: GrayText; border-top-color: Highlight; }
   progress::-webkit-progress-value { background: Highlight; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -118,8 +118,67 @@ def test_without_stt():
             assert json.loads(ws.recv(timeout=120))["type"] == "ready"
 
 
+def test_pool_waits_for_warmup():
+    """A get() that arrives while the pool is still warming gets a warmed engine instead of a new process."""
+    import threading
+    sys.path.insert(0, str(ROOT / "server"))
+    import oduo_server as srv
+
+    built, gate = [], threading.Event()
+
+    class FakeEngine:
+        def __init__(self):
+            gate.wait(10)
+            built.append(self)
+        def alive(self): return True
+        def close(self): pass
+
+    real = srv.Engine
+    srv.Engine = FakeEngine
+    try:
+        t0 = time.time()
+        pool = srv.EnginePool(warm=2)
+        assert time.time() - t0 < 0.5, "constructor must not block on warm-up"
+        assert pool.warming
+        got = []
+        waiter = threading.Thread(target=lambda: got.append(pool.get()))
+        waiter.start()
+        time.sleep(0.3)
+        assert not got and not built  # still waiting, did not create its own
+        gate.set()
+        waiter.join(10)
+        assert len(got) == 1
+        for _ in range(50):
+            if not pool.warming:
+                break
+            time.sleep(0.1)
+        assert not pool.warming and len(built) == 2  # exactly the two warm engines, none extra
+        pool.close()
+    finally:
+        srv.Engine = real
+
+
+def test_speak_while_stt_warms():
+    """/health and a /speak synth complete quickly even while the STT engines are still loading."""
+    t0 = time.time()
+    with server() as (port, health):  # ODUO_DISABLE_STT unset: the pool warms in the background
+        assert time.time() - t0 < 15, "server should accept connections at once, not after STT warm-up"
+        assert health["ok"] and "stt_ready" in health
+        t1 = time.time()
+        with connect(f"ws://127.0.0.1:{port}/speak", open_timeout=30) as ws:
+            assert json.loads(ws.recv(timeout=30))["type"] == "ready"
+            ws.send(json.dumps({"type": "synth", "id": "w", "text": "Quick check while warming.", "lang": "en"}))
+            read_audio(ws)
+        print(f"health in {t1 - t0:.1f}s, speak in {time.time() - t1:.1f}s, stt_ready={health['stt_ready']}")
+        assert time.time() - t0 < 20
+
+
 if __name__ == "__main__":
     test_speak()
     print("test_speak OK")
     test_without_stt()
     print("test_without_stt OK")
+    test_pool_waits_for_warmup()
+    print("test_pool_waits_for_warmup OK")
+    test_speak_while_stt_warms()
+    print("test_speak_while_stt_warms OK")

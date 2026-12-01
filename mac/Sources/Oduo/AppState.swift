@@ -76,7 +76,22 @@ final class AppState: ObservableObject {
         dlog("==== Oduo launched (version \(info?["CFBundleVersion"] ?? "?"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)) ====")
         dlog("bundle: \(Bundle.main.bundlePath), root: \(server.root), port: \(server.port)")
         refreshSources()
-        Task { await checkHealth() }
+        Task { await launchServer() }
+    }
+
+    /// Starts the local server at app launch, off the main thread, so the extension and the
+    /// first read-aloud do not wait for it.
+    private func launchServer() async {
+        await checkHealth()
+        guard serverStatus.hasPrefix("not running") else { return }
+        serverStatus = "starting\u{2026}"
+        do {
+            try await server.ensureRunning()
+            dlog("server started at launch", "server")
+        } catch {
+            dlog("server did not start at launch: \(error.localizedDescription)", "server")
+        }
+        await checkHealth()
     }
 
     func checkHealth() async {
@@ -84,7 +99,7 @@ final class AppState: ObservableObject {
         micPermission = Permissions.microphone
         switch await server.health() {
         case .whistle: serverStatus = "running on port \(server.port)" + (server.owned ? " (started by app)" : "")
-        case .down: serverStatus = "not running (starts on Start)"
+        case .down: serverStatus = "not running"
         case .foreign(let w): serverStatus = "PORT \(server.port) TAKEN by another program: \(w.prefix(50))"
         }
         dlog("check: screen=\(screenPermission) mic=\(micPermission) server=\(serverStatus)")
@@ -172,6 +187,7 @@ final class AppState: ObservableObject {
         } catch {
             dlog("server not available: \(error.localizedDescription)")
             status = error.localizedDescription
+            oduoAnnounce("Transcription could not start. \(error.localizedDescription)", priority: .high)
             await checkHealth()
             return
         }
@@ -195,7 +211,10 @@ final class AppState: ObservableObject {
         sys.stats = othersCh.stats
         sys.onSamples = { othersCh.append($0) }
         sys.onError = { [weak self] e in Task { @MainActor in
-            self?.status = "Audio capture stopped: \(e.localizedDescription)"; self?.stop() } }
+            let msg = "Audio capture stopped: \(e.localizedDescription)"
+            self?.stop()
+            self?.status = msg
+            oduoAnnounce(msg, priority: .high) } }
         do {
             try await sys.start(bundleID: sourceID.isEmpty ? nil : sourceID)
         } catch {
@@ -203,6 +222,7 @@ final class AppState: ObservableObject {
             othersCh.stop()
             status = "Can't capture \(sourceName): \(error.localizedDescription)\n"
                 + "Allow Oduo in System Settings → Privacy & Security → Screen & System Audio Recording."
+            oduoAnnounce("Transcription could not start. \(status)", priority: .high)
             return
         }
         system = sys
@@ -221,9 +241,11 @@ final class AppState: ObservableObject {
                     dlog("mic start failed: \(error)")
                     meCh.stop()
                     status = "Microphone failed: \(error.localizedDescription)"
+                    oduoAnnounce(status, priority: .high)
                 }
             } else {
                 status = "Microphone access denied, only transcribing \(sourceName)"
+                oduoAnnounce(status, priority: .high)
             }
             micPermission = Permissions.microphone
         }
@@ -234,6 +256,7 @@ final class AppState: ObservableObject {
         startDiagnostics()
         dlog("recording with channels: \(channels.map(\.speaker))")
         if status.hasPrefix("Starting") { status = "Transcribing \(sourceName)\(mic != nil ? " + mic" : "")" }
+        oduoAnnounce("Transcription started. \(status)")
     }
 
     func stop() {
@@ -248,6 +271,7 @@ final class AppState: ObservableObject {
         channels.forEach { $0.stop() }
         channels = []
         status = transcriptFile.map { "Saved: \(($0 as NSString).lastPathComponent)" } ?? "Stopped"
+        oduoAnnounce("Transcription stopped. \(status)")
     }
 
     private func handle(_ d: [String: Any]) {
@@ -268,12 +292,14 @@ final class AppState: ObservableObject {
             partial[speaker] = d["pending"] as? String ?? ""
         case "error":
             status = "Engine error: \(d["message"] as? String ?? "")"
+            oduoAnnounce(status, priority: .high)
         case "dropped":
             partial[speaker] = ""
         case "closed":
             partial[speaker] = nil
             if isRecording {
                 status = "\(speaker) connection closed: \(d["message"] as? String ?? "")"
+                oduoAnnounce(status, priority: .high)
             }
         default: break
         }

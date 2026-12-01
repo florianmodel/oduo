@@ -29,7 +29,7 @@ let serverUrl = DEFAULT_SERVER;
 // Session state. `active` means sentences are loaded for a tab (playing, paused or finished).
 const S = {
   active: false, finished: false, tabId: null, title: "", url: "", pageLang: "", sentences: [],
-  index: 0, wantPlay: false, audioIdx: -1, buffering: false,
+  index: 0, wantPlay: false, audioIdx: -1, buffering: false, audible: false,
   ws: null, connecting: null, meta: null, seq: 0,
   cache: new Map(), // sentence index -> { id, state: pending|ready|failed, url, duration }
   byId: new Map(),
@@ -37,6 +37,10 @@ const S = {
 const audio = new Audio();
 let lastStatus = "";
 let bufferTimer = null;
+let loadTimer = null;
+let lastStart = { mode: "page", opts: {} };
+const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+$("rd-key").textContent = isMac ? "⌥⇧R" : "Alt+Shift+R";
 
 // ------------------------------------------------------------------ small helpers
 
@@ -54,9 +58,11 @@ function setStatus(text) {
   $("rd-status").textContent = text;
 }
 
-function showError(text, { grant = false } = {}) {
+function showError(text, { grant = false, retry = false } = {}) {
   $("rd-error-text").textContent = text;
   $("rd-grant").hidden = !grant;
+  $("rd-grant-hint").hidden = !grant;
+  $("rd-retry").hidden = !retry;
   $("rd-error").hidden = false;
 }
 
@@ -64,6 +70,28 @@ function clearError() {
   $("rd-error").hidden = true;
   $("rd-error-text").textContent = "";
   $("rd-grant").hidden = true;
+  $("rd-grant-hint").hidden = true;
+  $("rd-retry").hidden = true;
+  keepFocus();
+}
+
+// Waiting for the voice: the user pressed Play but nothing is audible yet.
+const loading = () => S.active && S.wantPlay && !S.finished && !S.audible;
+
+function startLoadTimer() {
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => {
+    if (loading() && $("rd-error").hidden) setStatus("Still starting the voice… the first read can take up to a minute.");
+  }, 3000);
+}
+
+// A focused control that disappears or becomes disabled must hand focus to a sensible neighbour,
+// never to <body>.
+function keepFocus(had = document.activeElement) {
+  if (!had || had === document.body || !had.closest || !had.closest("#panel-read")) return;
+  if (!(had.disabled || had.closest("[hidden]"))) return;
+  const to = S.active && !$("rd-play").disabled ? $("rd-play") : $("rd-page");
+  to.focus();
 }
 
 const wsOpen = () => S.ws && S.ws.readyState === WebSocket.OPEN;
@@ -80,19 +108,25 @@ function primaryLang(tag) {
 // ------------------------------------------------------------------ rendering
 
 function render() {
+  const had = document.activeElement;
   const n = S.sentences.length;
   $("rd-now").hidden = !S.active;
   if (S.active) {
     $("rd-source").textContent = S.title;
+    $("rd-source").title = S.title;
     const sentence = $("rd-sentence");
     sentence.textContent = S.sentences[S.index] || "";
     sentence.lang = S.pageLang || "";
     $("rd-progress").textContent = `Sentence ${S.index + 1} of ${n}`;
     $("rd-bar").max = Math.max(1, n);
-    $("rd-bar").value = S.index + 1;
+    $("rd-bar").value = S.index;
   }
-  const playing = S.active && S.wantPlay && !S.finished;
+  $("rd-transport").hidden = !S.active;
+  // "Pause" only once audio is really playing; while the voice loads the button stays "Play".
+  const playing = S.active && S.wantPlay && !S.finished && S.audible;
   $("rd-play-label").textContent = playing ? "Pause" : S.finished ? "Replay" : "Play";
+  $("rd-play").setAttribute("aria-busy", String(loading()));
+  $("rd-spin").hidden = !loading();
   $("rd-play-icon").innerHTML = playing
     ? '<path d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/>'
     : '<path d="M3 2l11 6-11 6z"/>';
@@ -101,6 +135,7 @@ function render() {
   $("rd-next").disabled = !S.active || S.index >= n - 1;
   $("rd-stop").disabled = !S.active;
   updateMediaSession(playing);
+  keepFocus(had);
 }
 
 function updateMediaSession(playing) {
@@ -142,6 +177,7 @@ const READABLE_URL = /^(https?|file|ftp):/i;
 // ------------------------------------------------------------------ starting a read
 
 async function startReading(mode, { tabId = null, fallbackText = "" } = {}) {
+  lastStart = { mode, opts: { tabId, fallbackText } };
   readerApi.onShowReader();
   await endSession(null, { silent: true });
   clearError();
@@ -154,9 +190,7 @@ async function startReading(mode, { tabId = null, fallbackText = "" } = {}) {
   try {
     await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["reader.js"] });
   } catch (e) {
-    return failStart(
-      "Oduo doesn't have permission to read this page yet. Click the Oduo toolbar icon on the page, use its right-click menu, " +
-      "or press the shortcut, or allow access below. PDFs and some special pages can't be read.", { grant: true });
+    return failStart("Oduo needs your permission to read this page.", { grant: true });
   }
   let res;
   try {
@@ -177,13 +211,14 @@ async function startReading(mode, { tabId = null, fallbackText = "" } = {}) {
   });
   render();
   highlight();
+  startLoadTimer();
   try {
     await connect();
   } catch (e) {
     return endSession(String(e.message || e), { error: true });
   }
   const what = mode === "selection" ? "the selection" : "the page";
-  setStatus(`Reading ${what}: ${res.sentences.length} sentence${res.sentences.length === 1 ? "" : "s"}.` +
+  if (!S.audible) setStatus(`Reading ${what}: ${res.sentences.length} sentence${res.sentences.length === 1 ? "" : "s"}.` +
     (res.truncated ? " It is very long, so only the first part will be read." : ""));
   pump();
   tryPlay();
@@ -204,8 +239,8 @@ async function diagnoseServer() {
     if (r.ok) info = await r.json();
   } catch { /* not reachable */ }
   if (!info) {
-    return `Can't reach the Oduo server at ${serverUrl}. Start the Oduo Mac app, or run ./run_server.sh in the Oduo folder, ` +
-      "then try again. If it is running, check the address under Server.";
+    return "Can't reach the Oduo server. Open the Oduo app (Mac), or run ./run_server.sh (Mac) / run_server.ps1 (Windows), " +
+      "then press Try again." + (serverUrl === DEFAULT_SERVER ? "" : ` If it is running, check the address under Server (${serverUrl}).`);
   }
   if (info.engine !== "cactus-whistle") return `Another program is using ${serverUrl}. Change the address under Server.`;
   if (info.tts === false) return "The Oduo server is running but reading aloud isn't set up on it. Run ./setup.sh again, then restart the server.";
@@ -353,7 +388,6 @@ function tryPlay() {
   if (e.state === "failed") { advance(); return; }
   if (e.state !== "ready") { setBuffering(true); return; }
   setBuffering(false);
-  if (lastStatus === "Preparing audio…") setStatus("Playing");
   audio.src = e.url;
   S.audioIdx = S.index;
   playAudio();
@@ -374,6 +408,8 @@ function playAudio() {
 
 function pauseNow() {
   S.wantPlay = false;
+  S.audible = false;
+  clearTimeout(loadTimer);
   setBuffering(false);
   audio.pause();
   render();
@@ -394,6 +430,7 @@ function advance() {
 function finish() {
   S.finished = true;
   S.wantPlay = false;
+  S.audible = false;
   S.audioIdx = -1;
   setBuffering(false);
   for (const i of [...S.cache.keys()]) dropEntry(i, true);
@@ -403,6 +440,13 @@ function finish() {
   render();
 }
 
+audio.addEventListener("playing", () => {
+  if (!S.active || S.finished || !S.wantPlay) return;
+  S.audible = true;
+  clearTimeout(loadTimer);
+  setStatus("Playing");
+  render();
+});
 audio.addEventListener("ended", () => { if (S.active && !S.finished) advance(); });
 audio.addEventListener("error", () => {
   if (!S.active || S.finished || !audio.src) return;
@@ -417,6 +461,7 @@ function goTo(i) {
   audio.pause();
   audio.removeAttribute("src");
   S.audioIdx = -1;
+  S.audible = false;
   S.index = i;
   for (const k of [...S.cache.keys()]) if (k < i || k > i + AHEAD) dropEntry(k, true);
   render();
@@ -438,7 +483,7 @@ function flushPrefetch() {
 function reconnectAndPlay(doneStatus) {
   setStatus("Connecting…");
   connect()
-    .then(() => { setStatus(doneStatus); pump(); tryPlay(); })
+    .then(() => { if (!S.audible) setStatus(doneStatus); pump(); tryPlay(); })
     .catch((e) => endSession(String(e.message || e), { error: true }));
 }
 
@@ -449,8 +494,10 @@ function togglePlay() {
     S.wantPlay = true;
     S.index = 0;
     S.audioIdx = -1;
+    S.audible = false;
     render();
     highlight();
+    startLoadTimer();
     reconnectAndPlay("Reading from the start.");
     return;
   }
@@ -459,12 +506,13 @@ function togglePlay() {
     setStatus("Paused");
   } else {
     S.wantPlay = true;
+    S.audible = false;
     clearError();
     render();
+    startLoadTimer();
     if (!wsOpen()) {
-      reconnectAndPlay("Playing");
+      reconnectAndPlay("Connecting…");
     } else {
-      setStatus("Playing");
       pump();
       tryPlay();
     }
@@ -479,11 +527,12 @@ async function endSession(message, { error = false, silent = false } = {}) {
   audio.removeAttribute("src");
   closeSocket();
   setBuffering(false);
-  Object.assign(S, { active: false, finished: false, wantPlay: false, audioIdx: -1, sentences: [], index: 0, tabId: null });
+  clearTimeout(loadTimer);
+  Object.assign(S, { active: false, finished: false, wantPlay: false, audible: false, audioIdx: -1, sentences: [], index: 0, tabId: null });
   if (tabId != null && had) browser.tabs.sendMessage(tabId, { target: "oduo-reader", cmd: "stop" }, { frameId: 0 }).catch(() => {});
   if (!error) clearError();
   if (error) setStatus("");
-  if (message) { if (error) showError(message); else setStatus(message); }
+  if (message) { if (error) showError(message, { retry: true }); else setStatus(message); }
   else if (had && !silent) setStatus("Stopped");
   render();
 }
@@ -498,12 +547,13 @@ $("rd-play").addEventListener("click", togglePlay);
 $("rd-prev").addEventListener("click", () => goTo(S.index - 1));
 $("rd-next").addEventListener("click", () => goTo(S.index + 1));
 $("rd-stop").addEventListener("click", stopClicked);
+$("rd-retry").addEventListener("click", () => startReading(lastStart.mode, lastStart.opts));
 $("rd-grant").addEventListener("click", () => {
   // Must run synchronously inside the click for the browser to show its prompt.
   browser.permissions.request({ origins: ["http://*/*", "https://*/*"] }).then((ok) => {
     if (ok) { clearError(); startReading("page"); }
-    else showError("Access wasn't granted. You can still read a page by clicking the Oduo toolbar icon on it first.", { grant: true });
-  }).catch(() => showError("This browser didn't allow the request. Click the Oduo toolbar icon on the page first, then press Read page."));
+    else showError("Access wasn't granted.", { grant: true });
+  }).catch(() => showError("This browser didn't allow the request. Click the Oduo toolbar icon on the page, then press Read page."));
 });
 
 try {

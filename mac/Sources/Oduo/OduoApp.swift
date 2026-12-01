@@ -9,7 +9,7 @@ struct OduoApp: App {
         MenuBarExtra {
             MenuView().environmentObject(state)
         } label: {
-            Image(systemName: state.isRecording ? "waveform.circle.fill" : "waveform")
+            MenuBarLabel(state: state, speaker: Speaker.shared)
         }
         .menuBarExtraStyle(.window)
 
@@ -17,6 +17,42 @@ struct OduoApp: App {
             TranscriptView().environmentObject(state)
         }
         .defaultSize(width: 460, height: 620)
+    }
+}
+
+/// Menu bar icon. State is shown by glyph and also named for assistive technology and the tooltip.
+struct MenuBarLabel: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var speaker: Speaker
+
+    private var parts: [String] {
+        var p: [String] = []
+        if state.isRecording { p.append("recording") }
+        switch speaker.state {
+        case .loading: p.append("loading the voice")
+        case .playing: p.append("reading aloud")
+        case .paused: p.append("reading paused")
+        case .error: p.append("read aloud problem")
+        case .idle: break
+        }
+        return p
+    }
+
+    private var symbol: String {
+        switch speaker.state {
+        case .error: return "exclamationmark.triangle.fill"
+        case .loading: return "ellipsis.circle"
+        case .playing: return "speaker.wave.2.fill"
+        case .paused: return "pause.circle.fill"
+        case .idle: return state.isRecording ? "waveform.circle.fill" : "waveform"
+        }
+    }
+
+    var body: some View {
+        let name = parts.isEmpty ? "Oduo" : "Oduo \u{2014} " + parts.joined(separator: ", ")
+        Image(systemName: symbol)
+            .accessibilityLabel(name)
+            .help(name)
     }
 }
 
@@ -31,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
         SelectionReader.startTracking()
-        GlobalHotkey.register()
+        let ok = GlobalHotkey.register()
+        MainActor.assumeIsolated { Speaker.shared.setHotkeyRegistered(ok) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -50,16 +87,20 @@ struct MenuView: View {
                 Text("Oduo").font(.headline)
                 Spacer()
                 if let started = state.startedAt {
-                    Text(started, style: .timer).monospacedDigit().foregroundStyle(.red)
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                    Text(started, style: .timer).monospacedDigit()
+                        .accessibilityLabel("Recording time")
                 }
             }
+
+            Text("Transcribe").font(.headline).accessibilityAddTraits(.isHeader)
 
             Form {
                 Picker("Meeting app", selection: $state.sourceID) {
                     ForEach(state.sources) { Text($0.name).tag($0.id) }
                 }
                 Toggle("Include my microphone (\"Me\")", isOn: $state.includeMic)
-                Picker("Language", selection: $state.language) {
+                Picker("Transcription language", selection: $state.language) {
                     ForEach(languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
                 TextField("Title", text: $state.title, prompt: Text("e.g. Weekly sync"))
@@ -84,7 +125,7 @@ struct MenuView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(state.isStarting)
 
-            Text(state.status).font(.caption).foregroundStyle(.secondary)
+            Text(state.status).font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
 
             Divider()
@@ -101,25 +142,32 @@ struct MenuView: View {
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .font(.callout)
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: 360)
         .onAppear { if !state.isRecording { state.refreshSources() } }
     }
 }
 
+private struct BottomOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct TranscriptView: View {
     @EnvironmentObject var state: AppState
+    @State private var atBottom = true
 
     var body: some View {
         VStack(spacing: 0) {
+            GeometryReader { outer in
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if state.lines.isEmpty && state.partial.values.allSatisfy(\.isEmpty) {
                             Text(state.isRecording ? "Listening…" : "Start transcribing from the menu bar.")
-                                .foregroundStyle(.secondary).padding(.top, 40)
+                                .padding(.top, 40)
                                 .frame(maxWidth: .infinity)
                         }
                         ForEach(state.lines) { line in
@@ -129,15 +177,29 @@ struct TranscriptView: View {
                             LineView(speaker: $0.key, time: "…", text: $0.value, pending: true)
                         }
                         Color.clear.frame(height: 1).id("bottom")
+                            .background(GeometryReader { g in
+                                Color.clear.preference(key: BottomOffsetKey.self,
+                                                       value: g.frame(in: .named("transcriptScroll")).maxY)
+                            })
                     }
                     .padding(16)
                 }
-                .onChange(of: state.lines.count) { proxy.scrollTo("bottom") }
-                .onChange(of: state.partial) { proxy.scrollTo("bottom") }
+                .coordinateSpace(name: "transcriptScroll")
+                .onPreferenceChange(BottomOffsetKey.self) { atBottom = $0 <= outer.size.height + 40 }
+                // Follow new text only when the reader is already at the bottom.
+                .onChange(of: state.lines.count) { if atBottom { proxy.scrollTo("bottom") } }
+                .onChange(of: state.partial) { if atBottom { proxy.scrollTo("bottom") } }
+                .overlay(alignment: .bottom) {
+                    if !atBottom {
+                        Button("Jump to latest") { proxy.scrollTo("bottom"); atBottom = true }
+                            .buttonStyle(.borderedProminent).padding(8)
+                    }
+                }
+            }
             }
             Divider()
             HStack {
-                Text(state.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(state.status).font(.callout).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Copy") { state.copyTranscript() }.disabled(state.lines.isEmpty)
                 Button("Show file") { state.openTranscriptFolder() }
@@ -158,14 +220,16 @@ struct LineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(speaker).font(.caption.bold())
-                    .foregroundStyle(speaker == "Me" ? Color.blue : Color.purple)
-                Text(time).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                // Identity is carried by the text label; keep it at full-contrast label color.
+                Text(speaker).font(.callout.bold())
+                Text(time).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
             Text(text).textSelection(.enabled)
                 .foregroundStyle(pending ? .secondary : .primary)
                 .italic(pending)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(speaker), \(time == "…" ? "in progress" : time): \(text)")
     }
 }
 
@@ -189,8 +253,7 @@ struct DiagnosticsView: View {
                     }
                     Text("in: \(d.inputFormat ?? "no audio yet") · \(d.buffers) buffers · \(d.samples / 16000) s")
                     Text("sent: \(d.bytesSent / 1024) KB · server msgs: \(d.messages) · lines: \(d.finals) · filtered: \(d.dropped) · \(d.connected ? "connected" : "NOT connected")")
-                        .foregroundStyle(d.connected ? Color.secondary : Color.red)
-                    if let e = d.lastError { Text("error: \(e)").foregroundStyle(.red) }
+                    if let e = d.lastError { Label("error: \(e)", systemImage: "exclamationmark.triangle.fill") }
                 }
                 HStack {
                     Button("Re-check") { Task { await state.checkHealth() } }
@@ -209,11 +272,11 @@ struct DiagnosticsView: View {
                     }.buttonStyle(.link)
                 }
             }
-            .font(.caption)
+            .font(.footnote)
             .textSelection(.enabled)
             .padding(.top, 4)
         }
-        .font(.caption)
+        .font(.callout)
         .onChange(of: expanded) { if expanded { Task { await state.checkHealth() } } }
     }
 

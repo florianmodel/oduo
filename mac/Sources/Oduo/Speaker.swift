@@ -19,6 +19,12 @@ private let speakLanguages: Set<String> = ["ar", "bg", "cs", "da", "de", "el", "
 
 // MARK: - Text helpers
 
+/// Spoken by VoiceOver. Medium for routine status, high only for errors.
+func oduoAnnounce(_ text: String, priority: NSAccessibilityPriorityLevel = .medium) {
+    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                         userInfo: [.announcement: text, .priority: priority.rawValue])
+}
+
 enum SpeakText {
     /// Contract language code for the text, or "na" when unknown.
     static func detectLanguage(_ text: String) -> String {
@@ -75,6 +81,13 @@ final class Speaker: ObservableObject {
     /// Informational line (what is being read, or why the clipboard was used).
     @Published private(set) var notice: String?
     @Published private(set) var needsAccessibility = false
+    /// nil until registration was attempted; false when ⌥Esc could not be registered.
+    @Published private(set) var hotkeyRegistered: Bool?
+
+    func setHotkeyRegistered(_ ok: Bool) {
+        hotkeyRegistered = ok
+        if !ok { announce("The Option-Escape shortcut is not available. Use the buttons in the Oduo menu instead.") }
+    }
 
     @Published var speed: Double = {
         let v = UserDefaults.standard.double(forKey: "speakSpeed")
@@ -121,13 +134,16 @@ final class Speaker: ObservableObject {
 
     // MARK: Entry points
 
-    func readClipboard() {
+    /// `lead` is spoken first when this is a fallback from reading the selection.
+    func readClipboard(notice: String? = nil, lead: String? = nil) {
         guard let text = NSPasteboard.general.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            fail("The clipboard has no text. Copy some text first, then try again.")
+            fail(lead == nil
+                 ? "The clipboard has no text. Copy some text first, then try again."
+                 : "Nothing is selected and the clipboard has no text. Select or copy some text, then try again.")
             return
         }
-        read(text, notice: "Reading the clipboard")
+        read(text, notice: notice ?? "Reading the clipboard", lead: lead)
     }
 
     func readSelectionOrClipboard() {
@@ -137,21 +153,18 @@ final class Speaker: ObservableObject {
             read(t, notice: "Reading the selected text")
         case .notTrusted:
             needsAccessibility = true
-            readClipboard()
             let msg = "Oduo can't see selected text yet. Allow it under Accessibility in System Settings. Reading the clipboard instead."
-            if state != .error { notice = msg }
-            announce(msg)
+            readClipboard(notice: msg, lead: msg)
         case .none:
             needsAccessibility = false
-            readClipboard()
-            if state != .error { notice = "Nothing was selected, so Oduo is reading the clipboard." }
+            readClipboard(notice: "Nothing selected \u{2014} reading the clipboard", lead: "Nothing selected. Reading the clipboard.")
         }
     }
 
-    /// Global hotkey: pause when playing; otherwise read the selection (or resume if it is the same text).
+    /// Global hotkey: pause when playing or loading; otherwise read the selection (or resume if it is the same text).
     func hotkeyPressed() {
         switch state {
-        case .playing: pause()
+        case .playing, .loading: pause()
         case .paused:
             if case .text(let t) = SelectionReader.selectedText(), t != sentences.joined(separator: " ") {
                 readSelectionOrClipboard()
@@ -160,7 +173,7 @@ final class Speaker: ObservableObject {
         }
     }
 
-    func read(_ text: String, notice: String? = nil) {
+    func read(_ text: String, notice: String? = nil, lead: String? = nil) {
         stopInternal()
         let parts = SpeakText.sentences(text)
         guard !parts.isEmpty else { fail("There is no readable text in that selection."); return }
@@ -173,7 +186,8 @@ final class Speaker: ObservableObject {
         epoch += 1
         let e = epoch
         dlog("read: \(parts.count) sentences, lang=\(language), voice=\(voice), speed=\(speed)", "speak")
-        announce("Reading \(parts.count) \(parts.count == 1 ? "sentence" : "sentences")")
+        let count = "Reading \(parts.count) \(parts.count == 1 ? "sentence" : "sentences")"
+        announce(lead.map { "\($0) \(count)" } ?? count)
         Task { await connectAndRequest(epoch: e) }
     }
 
@@ -294,13 +308,17 @@ final class Speaker: ObservableObject {
     }
 
     private func connectAndRequest(epoch e: Int) async {
+        let server = AppState.shared.server
+        let prior = notice
+        if await server.health() != .whistle, e == epoch { notice = "Starting the read-aloud engine\u{2026}" }
         do {
-            try await AppState.shared.server.ensureRunning()
+            try await server.ensureRunning()
         } catch {
             if e == epoch { fail(error.localizedDescription) }
             return
         }
         guard e == epoch else { return }
+        if notice == "Starting the read-aloud engine\u{2026}" { notice = prior }
         if socket == nil { connect() }
         if state != .paused { state = cache[index] == nil ? .loading : state }
         ensure()
@@ -389,13 +407,11 @@ final class Speaker: ObservableObject {
         player?.stop(); player = nil
         errorMessage = message
         state = .error
-        announce("Read aloud problem. \(message)")
+        announce("Read aloud problem. \(message)", priority: .high)
     }
 
-    func announce(_ text: String) {
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text,
-                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    func announce(_ text: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        oduoAnnounce(text, priority: priority)
     }
 
     func openAccessibilitySettings() {
@@ -451,7 +467,7 @@ enum SelectionReader {
     }
 }
 
-// MARK: - macOS Services ("Read Aloud with Oduo") and global hotkey (Control-Option-R)
+// MARK: - macOS Services ("Read Aloud with Oduo") and global hotkey (Option-Escape)
 
 final class ServicesProvider: NSObject {
     /// NSMessage "readAloud" in the Info.plist NSServices entry.
@@ -469,15 +485,17 @@ final class ServicesProvider: NSObject {
 enum GlobalHotkey {
     private static var ref: EventHotKeyRef?
 
-    static func register() {
+    @discardableResult
+    static func register() -> Bool {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { Speaker.shared.hotkeyPressed() } }
             return noErr
         }, 1, &spec, nil, nil)
         let id = EventHotKeyID(signature: OSType(0x4F445552), id: 1)   // 'ODUR'
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), id,
+        let status = RegisterEventHotKey(UInt32(kVK_Escape), UInt32(optionKey), id,
                                          GetApplicationEventTarget(), 0, &ref)
-        dlog(status == noErr ? "hotkey Control-Option-R registered" : "hotkey registration failed: \(status)", "speak")
+        dlog(status == noErr ? "hotkey Option-Escape registered" : "hotkey Option-Escape registration failed: \(status)", "speak")
+        return status == noErr
     }
 }

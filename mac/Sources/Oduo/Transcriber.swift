@@ -143,16 +143,12 @@ final class ServerManager {
         return .foreign("HTTP \(code): \(snippet)")
     }
 
-    func ensureRunning() async throws {
-        let h = await health()
-        dlog("server health on port \(port): \(h)", "server")
-        switch h {
-        case .whistle: return
-        case .foreign(let what):
-            throw NSError(domain: "Oduo", code: 5, userInfo: [NSLocalizedDescriptionKey:
-                "Port \(port) is used by another program (\(what.prefix(40))…). Quit it or set ODUO_PORT."])
-        case .down: break
-        }
+    private let launchLock = NSLock()
+
+    /// Serialised so a launch-time start and a read/Start arriving together spawn one process.
+    private func launchIfNeeded() throws {
+        launchLock.lock()
+        defer { launchLock.unlock() }
         if process?.isRunning != true {
             let python = "\(root)/.venv/bin/python"
             let script = "\(root)/server/oduo_server.py"
@@ -182,6 +178,19 @@ final class ServerManager {
             dlog("server pid \(p.processIdentifier)", "server")
             process = p
         }
+    }
+
+    func ensureRunning() async throws {
+        let h = await health()
+        dlog("server health on port \(port): \(h)", "server")
+        switch h {
+        case .whistle: return
+        case .foreign(let what):
+            throw NSError(domain: "Oduo", code: 5, userInfo: [NSLocalizedDescriptionKey:
+                "Port \(port) is used by another program (\(what.prefix(40))…). Quit it or set ODUO_PORT."])
+        case .down: break
+        }
+        try launchIfNeeded()
         for i in 0..<240 {  // first launch downloads the 17 MB model
             if case .whistle = await health() {
                 dlog("server ready after \(Double(i) * 0.5) s", "server")

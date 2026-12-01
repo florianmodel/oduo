@@ -13,19 +13,26 @@ struct SpeakerSection: View {
                 Button("Read clipboard") { speaker.readClipboard() }
                     .accessibilityHint("Reads the text on the clipboard aloud")
                 Button("Read selected text") { speaker.readSelectionOrClipboard() }
-                    .accessibilityHint("Reads the text selected in another app. Uses the clipboard if nothing can be read.")
+                    .accessibilityHint("Reads the text selected in another app. If nothing is selected, reads the clipboard and says so.")
             }
             .fixedSize(horizontal: false, vertical: true)
-            Text("Shortcut: Control-Option-R reads the selection, or pauses. Also in any app's Services menu.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if speaker.hotkeyRegistered == true {
+                Text("Shortcut: Option-Escape (\u{2325}\u{238B}) reads the selection, or pauses. Also in any app's Services menu.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if speaker.hotkeyRegistered == false {
+                Label("The Option-Escape shortcut is not available, possibly because macOS Spoken Content uses it. Use the buttons above, or the Services menu in any app.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if speaker.needsAccessibility {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("To read selected text, allow Oduo under Privacy & Security → Accessibility. Until then Oduo reads the clipboard.")
-                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
                     Button("Open Accessibility settings") { speaker.openAccessibilitySettings() }
-                        .buttonStyle(.link).font(.caption)
+                        .buttonStyle(.link).font(.callout)
                 }
             }
 
@@ -33,11 +40,11 @@ struct SpeakerSection: View {
 
             if let msg = speaker.errorMessage {
                 Label(msg, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.red)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("Error: \(msg)")
             } else if let n = speaker.notice, speaker.isActive {
-                Text(n).font(.caption).foregroundStyle(.secondary)
+                Text(n).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -71,15 +78,12 @@ struct SpeakerSection: View {
                 iconButton("Stop reading", "stop.fill", enabled: true) { speaker.stop() }
                 Spacer()
                 if speaker.state == .loading {
-                    if reduceMotion {
-                        Text("Loading…").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        ProgressView().controlSize(.small).accessibilityLabel("Loading audio")
-                    }
+                    if !reduceMotion { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    Text("Loading the voice\u{2026}").font(.callout)
                 }
                 if speaker.isActive {
                     Text("\(speaker.index + 1) of \(speaker.sentences.count)")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.callout.monospacedDigit())
                         .accessibilityLabel("Sentence \(speaker.index + 1) of \(speaker.sentences.count)")
                 }
             }

@@ -5,6 +5,8 @@ const $ = (id) => document.getElementById(id);
 const fields = ["title", "lang", "keywords", "mic", "server"];
 let current = { recording: false, lines: [], partial: {} };
 let startedAt = null;
+let starting = false;
+let renderedLines = 0;
 
 // ---- settings persistence
 const saved = await browser.storage.local.get(fields);
@@ -38,18 +40,28 @@ function lineEl(speaker, time, text, pending) {
   return d;
 }
 
+// The transcript is a polite live log: finished lines are only ever appended (so a screen reader's
+// position is never reset). Interim text lives in one aria-hidden node that is replaced in place.
 function render(st) {
   current = st;
   const main = $("transcript");
   const atBottom = main.scrollHeight - main.scrollTop - main.clientHeight < 40;
-  main.replaceChildren();
-  for (const l of st.lines) main.append(lineEl(l.speaker, fmt(l.start), l.text, false));
-  for (const [sp, txt] of Object.entries(st.partial || {})) if (txt) main.append(lineEl(sp, "…", txt, true));
-  if (!main.children.length) {
-    const p = document.createElement("p"); p.className = "empty";
-    p.textContent = st.recording ? "Listening…" : "Open your Google Meet tab and press Start. Audio never leaves this computer.";
-    main.append(p);
+  if (st.lines.length < renderedLines) { main.replaceChildren(); renderedLines = 0; } // new session
+  let partial = main.querySelector(".partial");
+  if (!partial) {
+    partial = document.createElement("div");
+    partial.className = "partial";
+    partial.setAttribute("aria-hidden", "true");
+    main.append(partial);
   }
+  for (const l of st.lines.slice(renderedLines)) partial.before(lineEl(l.speaker, fmt(l.start), l.text, false));
+  renderedLines = st.lines.length;
+  partial.replaceChildren(...Object.entries(st.partial || {}).filter(([, txt]) => txt).map(([sp, txt]) => lineEl(sp, "…", txt, true)));
+  let empty = main.querySelector(".empty");
+  if (!renderedLines && !partial.children.length) {
+    if (!empty) { empty = document.createElement("p"); empty.className = "empty"; main.prepend(empty); }
+    empty.textContent = st.recording ? "Listening…" : "Open your Google Meet tab and press Start. Audio never leaves this computer.";
+  } else if (empty) empty.remove();
   if (atBottom) main.scrollTop = main.scrollHeight;
 
   const btn = $("toggle");
@@ -62,9 +74,10 @@ function render(st) {
   if (st.error) setStatus(st.error, true);
 }
 
+// Progress goes to the polite status region, errors to the assertive alert region.
 function setStatus(text, error = false) {
-  $("status").textContent = text || "";
-  $("status").classList.toggle("error", error);
+  $("status").textContent = error ? "" : text || "";
+  $("status-alert").textContent = error ? text || "" : "";
 }
 
 setInterval(() => { if (startedAt) $("timer").textContent = fmt((Date.now() - startedAt) / 1000); }, 1000);
@@ -75,12 +88,15 @@ browser.runtime.onMessage.addListener((msg) => {
 
 // ---- actions
 async function start() {
+  if (starting) return;
+  starting = true;
+  // aria-disabled (not disabled) so keyboard focus stays on the button, which turns into "Stop".
   const btn = $("toggle");
-  btn.disabled = true;
+  btn.setAttribute("aria-disabled", "true");
   setStatus("Starting…");
   try {
     const health = await fetch($("server").value.replace(/^ws/, "http") + "/health").catch(() => null);
-    if (!health?.ok) throw new Error("The Oduo server is not running. Start the Oduo Mac app, or run ./run_server.sh.");
+    if (!health?.ok) throw new Error("The Oduo server isn't running. Open the Oduo app (Mac), or run ./run_server.sh (Mac) / run_server.ps1 (Windows), then press Start transcribing again.");
     const info = await health.json().catch(() => null);
     if (info?.engine !== "cactus-whistle") throw new Error(`Another program is using ${$("server").value}. Change the port in Settings.`);
 
@@ -101,16 +117,22 @@ async function start() {
       msg = "Chrome needs you to click the Oduo toolbar icon while the meeting tab is in front, then press Start.";
     setStatus(msg, true);
   } finally {
-    btn.disabled = false;
+    starting = false;
+    btn.removeAttribute("aria-disabled");
   }
 }
 
 async function stop() {
-  await browser.runtime.sendMessage({ target: "background", cmd: "stop" });
+  $("toggle").setAttribute("aria-disabled", "true");
+  try { await browser.runtime.sendMessage({ target: "background", cmd: "stop" }); }
+  finally { $("toggle").removeAttribute("aria-disabled"); }
   setStatus(current.file ? "Saved to " + current.file : "Stopped");
 }
 
-$("toggle").addEventListener("click", () => (current.recording ? stop() : start()));
+$("toggle").addEventListener("click", () => {
+  if ($("toggle").getAttribute("aria-disabled") === "true") return;
+  return current.recording ? stop() : start();
+});
 $("grantMic").addEventListener("click", () => browser.tabs.create({ url: "permission.html" }));
 
 function markdown() {
@@ -118,8 +140,12 @@ function markdown() {
   return `# ${title}\n\n` + current.lines.map((l) => `**[${fmt(l.start)}] ${l.speaker}:** ${l.text}`).join("\n\n") + "\n";
 }
 $("copy").addEventListener("click", async () => {
-  await navigator.clipboard.writeText(markdown());
-  setStatus("Copied transcript");
+  try {
+    await navigator.clipboard.writeText(markdown());
+    setStatus("Copied transcript");
+  } catch {
+    setStatus("Couldn't copy. Use Download .md instead.", true);
+  }
 });
 $("download").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }));

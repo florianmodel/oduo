@@ -266,33 +266,72 @@ class Engine:
 
 
 class EnginePool:
-    """Warm worker processes, one per live channel, reused after hang-up."""
+    """Warm worker processes, one per live channel, reused after hang-up.
+
+    Warm-up runs on a background thread so the server can accept connections (and
+    serve /speak) at once. get() during warm-up waits for an engine that is being
+    built instead of starting another process; it only builds its own when nothing
+    is warming or free."""
 
     def __init__(self, warm: int = 2) -> None:
         self._free: list[Engine] = []
-        self._lock = threading.Lock()
-        for _ in range(warm):
-            self._free.append(Engine())
+        self._cond = threading.Condition()
+        self._warming = warm
+        self._closed = False
+        if warm > 0:
+            threading.Thread(target=self._warm, args=(warm,), name="stt-warmup", daemon=True).start()
+
+    def _warm(self, n: int) -> None:
+        for _ in range(n):
+            e = None
+            try:
+                e = Engine()
+            except Exception:
+                log.exception("could not warm a transcription engine")
+            with self._cond:
+                self._warming -= 1
+                if e is not None:
+                    if self._closed:
+                        e.close()
+                    else:
+                        self._free.append(e)
+                self._cond.notify_all()
+
+    @property
+    def warming(self) -> bool:
+        with self._cond:
+            return self._warming > 0
 
     def get(self) -> Engine:
-        with self._lock:
-            while self._free:
-                e = self._free.pop()
-                if e.alive():
-                    return e
+        with self._cond:
+            while True:
+                while self._free:
+                    e = self._free.pop()
+                    if e.alive():
+                        return e
+                if self._warming > 0 and not self._closed:
+                    self._cond.wait(timeout=1)
+                    continue
+                break
         return Engine()
 
     def put(self, e: Engine) -> None:
         if not e.alive():
             return
-        with self._lock:
+        with self._cond:
+            if self._closed:
+                e.close()
+                return
             self._free.append(e)
+            self._cond.notify_all()
 
     def close(self) -> None:
-        with self._lock:
+        with self._cond:
+            self._closed = True
             for e in self._free:
                 e.close()
             self._free.clear()
+            self._cond.notify_all()
 
 
 # --------------------------------------------------------------------------- websocket
@@ -305,7 +344,8 @@ class Server:
         self.pool: EnginePool | None = None
         self._pool_lock = threading.Lock()
         if STT_AVAILABLE:
-            self.pool = EnginePool(warm=2)  # Me + Others ready before the first call
+            # Me + Others warm up in the background; the server accepts connections at once.
+            self.pool = EnginePool(warm=2)
 
     def get_pool(self) -> EnginePool:
         with self._pool_lock:
@@ -321,6 +361,7 @@ class Server:
         path = urlparse(request.path).path
         if path == "/health":
             body = json.dumps({"ok": True, "engine": "cactus-whistle", "stt": STT_AVAILABLE,
+                               "stt_ready": bool(STT_AVAILABLE and self.pool is not None and not self.pool.warming),
                                "tts": tts.available(), "tts_loaded": tts.synth.loaded}).encode()
             headers = Headers([("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
             return Response(200, "OK", headers, body)
