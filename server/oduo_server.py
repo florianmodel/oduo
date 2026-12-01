@@ -13,7 +13,16 @@ server re-chunks to 1 s). The server replies with JSON text frames:
     {"type": "final", "speaker": ..., "start": 12.3, "text": "..."}  committed text
 
 Every meeting is written to ~/Documents/Oduo Transcripts/<date> <title>.md
-as it goes. A JSON GET /health answers {"ok": true}.
+as it goes. A JSON GET /health answers {"ok": true, "stt": ..., "tts": ...}.
+
+The same server also reads text aloud (Supertonic, see tts.py) on
+
+    ws://127.0.0.1:47865/speak
+
+Client sends {"type": "synth", "id", "text", "lang", "voice", "speed"} / {"type": "cancel"[, "id"]};
+the server answers per request, in order, with {"type": "audio", "id", "sample_rate", "duration",
+"bytes"} followed by one binary WAV frame, or {"type": "error", "id", "message"}.
+Set ODUO_DISABLE_STT=1 to run without the transcription engine (simulates Windows).
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ import json
 import logging
 import os
 import queue
+import importlib.util
 import re
 import signal
 import threading
@@ -45,6 +55,7 @@ from websockets.datastructures import Headers  # noqa: E402
 import multiprocessing as mp  # noqa: E402
 
 from audio_gate import AudioConditioner  # noqa: E402
+import tts  # noqa: E402
 
 log = logging.getLogger("oduo")
 
@@ -63,7 +74,10 @@ def confident(d: dict) -> bool:
         return True
     mean = sum(w.get("probability", 1.0) for w in words) / len(words)
     return mean >= (MIN_MEAN_PROB_SHORT if len(words) <= 3 else MIN_MEAN_PROB)  # same speaker continuing within this gap -> same paragraph
-ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://",)
+ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
+# Transcription needs the cactus package (macOS); read-aloud works without it.
+STT_AVAILABLE = os.environ.get("ODUO_DISABLE_STT") != "1" and importlib.util.find_spec("cactus") is not None
+STT_UNAVAILABLE_MSG = "Transcription is not available on this platform"
 
 DEFAULT_OUT = Path.home() / "Documents" / "Oduo Transcripts"
 
@@ -288,7 +302,16 @@ class Server:
     def __init__(self, out_dir: Path, keywords: list[str]):
         self.meetings = Meetings(out_dir)
         self.keywords = keywords
-        self.pool = EnginePool(warm=2)  # Me + Others ready before the first call
+        self.pool: EnginePool | None = None
+        self._pool_lock = threading.Lock()
+        if STT_AVAILABLE:
+            self.pool = EnginePool(warm=2)  # Me + Others ready before the first call
+
+    def get_pool(self) -> EnginePool:
+        with self._pool_lock:
+            if self.pool is None:
+                self.pool = EnginePool(warm=0)
+            return self.pool
 
     def process_request(self, connection, request):
         origin = request.headers.get("Origin")
@@ -297,14 +320,116 @@ class Server:
             return connection.respond(HTTPStatus.FORBIDDEN, "origin not allowed\n")
         path = urlparse(request.path).path
         if path == "/health":
-            body = json.dumps({"ok": True, "engine": "cactus-whistle"}).encode()
+            body = json.dumps({"ok": True, "engine": "cactus-whistle", "stt": STT_AVAILABLE,
+                               "tts": tts.available(), "tts_loaded": tts.synth.loaded}).encode()
             headers = Headers([("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
             return Response(200, "OK", headers, body)
-        if path != "/stream":
+        if path not in ("/stream", "/speak"):
             return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
         return None
 
     async def handler(self, ws):
+        path = urlparse(ws.request.path).path
+        if path == "/speak":
+            await self.speak_handler(ws)
+        else:
+            await self.stream_handler(ws)
+
+    async def speak_handler(self, ws):
+        async def send_error(message: str, rid=None):
+            d = {"type": "error", "message": message}
+            if rid is not None:
+                d["id"] = rid
+            await ws.send(json.dumps(d))
+
+        if not tts.available():
+            await send_error("Read aloud is not available (onnxruntime missing)")
+            await ws.close()
+            return
+        try:
+            await asyncio.to_thread(tts.synth.load)  # lazy: first /speak connection loads the model
+        except Exception as e:  # noqa: BLE001
+            log.warning("read-aloud model failed to load: %s", e)
+            await send_error(f"Read-aloud model unavailable: {e}")
+            await ws.close()
+            return
+        await ws.send(json.dumps({"type": "ready", "voices": tts.VOICES, "langs": tts.LANGS + ["na"],
+                                  "sample_rate": tts.SAMPLE_RATE, "default_voice": tts.DEFAULT_VOICE}))
+        jobs: asyncio.Queue = asyncio.Queue()
+        cancelled: set[str] = set()
+        epoch = [0]  # bumped by cancel-all so an in-flight synthesis is dropped too
+
+        async def worker():
+            while True:
+                req = await jobs.get()
+                rid = req["id"]
+                if req["epoch"] != epoch[0]:
+                    continue
+                if rid in cancelled:
+                    cancelled.discard(rid)
+                    continue
+                try:
+                    data, seconds = await asyncio.to_thread(
+                        tts.synth.synthesize, req["text"], req["lang"], req["voice"], req["speed"])
+                except Exception as e:  # noqa: BLE001
+                    log.warning("synthesis failed (%d chars): %s", len(req["text"]), type(e).__name__)
+                    await send_error("Synthesis failed", rid)
+                    continue
+                if rid in cancelled or req["epoch"] != epoch[0]:  # cancelled while synthesizing
+                    cancelled.discard(rid)
+                    continue
+                await ws.send(json.dumps({"type": "audio", "id": rid, "sample_rate": tts.SAMPLE_RATE,
+                                          "duration": round(seconds, 3), "bytes": len(data)}))
+                await ws.send(data)
+
+        task = asyncio.create_task(worker())
+        try:
+            async for msg in ws:
+                if not isinstance(msg, str):
+                    continue
+                try:
+                    m = json.loads(msg)
+                    if not isinstance(m, dict):
+                        raise ValueError
+                except ValueError:
+                    await send_error("Invalid message")
+                    continue
+                kind = m.get("type")
+                if kind == "cancel":
+                    if m.get("id") is None:
+                        while not jobs.empty():
+                            jobs.get_nowait()
+                        cancelled.clear()
+                        epoch[0] += 1
+                    else:
+                        cancelled.add(str(m["id"]))
+                        if len(cancelled) > 1000:
+                            cancelled.clear()
+                elif kind == "synth":
+                    rid = str(m.get("id", ""))
+                    text = m.get("text")
+                    text = text.strip() if isinstance(text, str) else ""
+                    if not text:
+                        await send_error("Empty text", rid)
+                    elif len(text) > tts.MAX_CHARS:
+                        await send_error(f"Text too long (max {tts.MAX_CHARS} characters)", rid)
+                    else:
+                        cancelled.discard(rid)
+                        jobs.put_nowait({"id": rid, "epoch": epoch[0], "text": text, "lang": str(m.get("lang") or "auto"),
+                                         "voice": str(m.get("voice") or tts.DEFAULT_VOICE),
+                                         "speed": m.get("speed", 1.0)})
+                else:
+                    await send_error("Unknown message type")
+        except websockets.ConnectionClosed:
+            pass
+        finally:
+            task.cancel()
+
+    async def stream_handler(self, ws):
+        if not STT_AVAILABLE:
+            await ws.send(json.dumps({"type": "error", "message": STT_UNAVAILABLE_MSG}))
+            await ws.close()
+            return
         q = parse_qs(urlparse(ws.request.path).query)
         arg = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
         meeting_id = arg("meeting") or f"m{int(time.time())}"
@@ -317,7 +442,7 @@ class Server:
 
         meeting = self.meetings.join(meeting_id, title)
         offset = time.monotonic() - meeting.t0  # channel's position in the meeting
-        engine = await asyncio.to_thread(self.pool.get)
+        engine = await asyncio.to_thread(self.get_pool().get)
         loop = asyncio.get_running_loop()
         out: asyncio.Queue = asyncio.Queue()
         audio_q = engine.in_q
@@ -393,7 +518,7 @@ class Server:
             if worker.is_alive():
                 await asyncio.to_thread(engine.close)  # wedged; don't reuse
             else:
-                self.pool.put(engine)
+                self.get_pool().put(engine)
             self.meetings.leave(meeting)
             log.info("- %s / %s", meeting_id, speaker)
 
@@ -415,13 +540,17 @@ async def main() -> None:
         log.info("Whistle server on ws://%s:%d  ->  %s", args.host, args.port, args.out)
         stop = asyncio.get_running_loop().create_future()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            asyncio.get_running_loop().add_signal_handler(sig, stop.cancel)
+            try:
+                asyncio.get_running_loop().add_signal_handler(sig, stop.cancel)
+            except NotImplementedError:  # Windows: Ctrl-C raises KeyboardInterrupt instead
+                pass
         try:
             await stop
         except asyncio.CancelledError:
             pass
         finally:
-            srv.pool.close()
+            if srv.pool is not None:
+                srv.pool.close()
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
-cactus-compute>=1.0
+cactus-compute>=1.0; sys_platform == "darwin"
 websockets>=13
 numpy
+onnxruntime
+huggingface_hub

@@ -9,11 +9,14 @@ if [ ! -x .venv/bin/python ]; then
   $PY -m venv .venv
 fi
 echo "→ Installing Cactus Whistle engine"
-.venv/bin/pip install -q -U pip
-.venv/bin/pip install -q -U -r server/requirements.txt
+.venv/bin/python -m pip install -q -U pip
+.venv/bin/python -m pip install -q -U -r server/requirements.txt
 
 echo "→ Downloading the Whistle model (~17 MB, one time)"
 CACTUS_TELEMETRY=0 .venv/bin/python -c "import cactus; cactus.Whistle()" 2>&1 | grep -v HF_TOKEN || true
+
+echo "→ Downloading the read-aloud model (~380 MB, one time)"
+.venv/bin/python server/tts.py --download
 
 echo "→ Creating a local signing identity (keeps macOS permissions across rebuilds)"
 mac/make_signing_identity.sh
