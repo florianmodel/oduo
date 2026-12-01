@@ -4,3 +4,4 @@ mac/.build/
 __pycache__/
 *.tmp
 .DS_Store
+dist/

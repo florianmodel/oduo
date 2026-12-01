@@ -1,10 +1,13 @@
+import { browser } from "./ext.js";
+
+// Meeting transcription view (Chromium only: needs tabCapture + offscreen).
 const $ = (id) => document.getElementById(id);
 const fields = ["title", "lang", "keywords", "mic", "server"];
 let current = { recording: false, lines: [], partial: {} };
 let startedAt = null;
 
 // ---- settings persistence
-const saved = await chrome.storage.local.get(fields);
+const saved = await browser.storage.local.get(fields);
 if (saved.server === "ws://127.0.0.1:8765") saved.server = "ws://127.0.0.1:47865"; // old default
 for (const f of fields) {
   if (saved[f] === undefined) continue;
@@ -12,7 +15,7 @@ for (const f of fields) {
 }
 for (const f of fields) {
   $(f).addEventListener("change", () =>
-    chrome.storage.local.set({ [f]: $(f).type === "checkbox" ? $(f).checked : $(f).value }));
+    browser.storage.local.set({ [f]: $(f).type === "checkbox" ? $(f).checked : $(f).value }));
 }
 
 // ---- rendering
@@ -66,7 +69,7 @@ function setStatus(text, error = false) {
 
 setInterval(() => { if (startedAt) $("timer").textContent = fmt((Date.now() - startedAt) / 1000); }, 1000);
 
-chrome.runtime.onMessage.addListener((msg) => {
+browser.runtime.onMessage.addListener((msg) => {
   if (msg.target === "sidepanel" && msg.event === "update") render(msg.state);
 });
 
@@ -81,11 +84,11 @@ async function start() {
     const info = await health.json().catch(() => null);
     if (info?.engine !== "cactus-whistle") throw new Error(`Another program is using ${$("server").value}. Change the port in Settings.`);
 
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab || /^chrome(-extension)?:/.test(tab.url || "")) throw new Error("Switch to your meeting tab first.");
-    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    const streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     const title = $("title").value.trim() || (tab.title || "Meeting").replace(/^Meet\s*[-–]\s*/, "Google Meet ");
-    const res = await chrome.runtime.sendMessage({
+    const res = await browser.runtime.sendMessage({
       target: "background", cmd: "start",
       payload: { streamId, tabId: tab.id, title, lang: $("lang").value, keywords: $("keywords").value,
                  includeMic: $("mic").checked, server: $("server").value.replace(/\/$/, "") },
@@ -103,12 +106,12 @@ async function start() {
 }
 
 async function stop() {
-  await chrome.runtime.sendMessage({ target: "background", cmd: "stop" });
+  await browser.runtime.sendMessage({ target: "background", cmd: "stop" });
   setStatus(current.file ? "Saved to " + current.file : "Stopped");
 }
 
 $("toggle").addEventListener("click", () => (current.recording ? stop() : start()));
-$("grantMic").addEventListener("click", () => chrome.tabs.create({ url: "permission.html" }));
+$("grantMic").addEventListener("click", () => browser.tabs.create({ url: "permission.html" }));
 
 function markdown() {
   const title = $("title").value.trim() || "Meeting";
@@ -126,7 +129,7 @@ $("download").addEventListener("click", () => {
 });
 
 // ---- restore state if a capture is already running
-render(await chrome.runtime.sendMessage({ target: "background", cmd: "state" }).catch(() => current) || current);
+render(await browser.runtime.sendMessage({ target: "background", cmd: "state" }).catch(() => current) || current);
 if ($("mic").checked) {
   const perm = await navigator.permissions.query({ name: "microphone" }).catch(() => null);
   if (perm && perm.state !== "granted") setStatus('To include your own voice, click "Allow microphone…" in Settings once.');

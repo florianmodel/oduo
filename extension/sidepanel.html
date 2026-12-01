@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oduo</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><img src="icons/32.png" alt=""> <h1>Oduo</h1> <span id="timer"></span></div>
+  </header>
+
+  <div id="tabs" class="tabs" role="tablist" aria-label="Oduo views" hidden>
+    <button id="tab-read" class="tab" role="tab" aria-selected="true" aria-controls="panel-read" tabindex="0">Read aloud</button>
+    <button id="tab-transcribe" class="tab" role="tab" aria-selected="false" aria-controls="panel-transcribe" tabindex="-1">Transcribe</button>
+  </div>
+
+  <main>
+    <!-- ================= Read aloud ================= -->
+    <section id="panel-read" class="view" role="tabpanel" aria-labelledby="tab-read">
+      <h2 class="sr-only">Read aloud</h2>
+      <div class="actions">
+        <button id="rd-page" class="primary">Read page</button>
+        <button id="rd-selection">Read selection</button>
+      </div>
+
+      <div id="rd-error" class="notice" role="alert" hidden>
+        <p id="rd-error-text"></p>
+        <button id="rd-grant" hidden>Allow Oduo to read pages</button>
+      </div>
+
+      <div class="now" id="rd-now" hidden>
+        <p id="rd-source" class="source"></p>
+        <p id="rd-sentence" class="sentence"></p>
+        <p id="rd-progress" class="progress-text"></p>
+        <progress id="rd-bar" value="0" max="1" aria-hidden="true"></progress>
+      </div>
+
+      <div class="transport" role="group" aria-label="Playback controls">
+        <button id="rd-prev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h2v12H3zM14 2v12L6 8z"/></svg><span>Previous</span></button>
+        <button id="rd-play" class="primary" disabled><svg id="rd-play-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2l11 6-11 6z"/></svg><span id="rd-play-label">Play</span></button>
+        <button id="rd-next" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2h2v12h-2zM2 2l8 6-8 6z"/></svg><span>Next</span></button>
+        <button id="rd-stop" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v10H3z"/></svg><span>Stop</span></button>
+      </div>
+      <p id="rd-status" class="status" role="status"></p>
+
+      <fieldset class="voice">
+        <legend>Voice</legend>
+        <label>Speed
+          <select id="rd-speed"></select>
+        </label>
+        <label>Voice
+          <select id="rd-voice"></select>
+        </label>
+        <label>Language
+          <select id="rd-lang"></select>
+        </label>
+      </fieldset>
+
+      <details class="settings">
+        <summary>Server</summary>
+        <label>Server address <input id="rd-server" value="ws://127.0.0.1:47865" autocomplete="off" spellcheck="false"></label>
+        <p class="hint">Reading aloud runs on your Mac. Start the Oduo Mac app, or run <code>./run_server.sh</code>.
+          Keyboard: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> reads the page, then pauses and resumes.
+          Right-click a page or a selection for more.</p>
+      </details>
+    </section>
+
+    <!-- ================= Transcribe (Chromium only) ================= -->
+    <section id="panel-transcribe" class="view" role="tabpanel" aria-labelledby="tab-transcribe" hidden>
+      <h2 class="sr-only">Transcribe a meeting</h2>
+      <div class="actions"><button id="toggle" class="primary">Start transcribing</button></div>
+
+      <details id="settings">
+        <summary>Settings</summary>
+        <label>Title <input id="title" placeholder="defaults to the tab title"></label>
+        <label>Language
+          <select id="lang">
+            <option value="">Auto-detect</option><option value="en">English</option><option value="de">Deutsch</option>
+            <option value="fr">Français</option><option value="es">Español</option><option value="it">Italiano</option>
+            <option value="nl">Nederlands</option><option value="pl">Polski</option>
+          </select>
+        </label>
+        <label>Keywords <input id="keywords" placeholder="names, jargon, comma-separated"></label>
+        <label class="row"><input type="checkbox" id="mic" checked> Include my microphone ("Me")</label>
+        <button id="grantMic" class="link">Allow microphone…</button>
+        <label>Server <input id="server" value="ws://127.0.0.1:47865"></label>
+      </details>
+
+      <div id="status"></div>
+      <div id="transcript" class="transcript" tabindex="0" aria-label="Transcript"><p class="empty">Open your Google Meet tab and press Start.<br>Audio never leaves this computer.</p></div>
+
+      <footer>
+        <button id="copy">Copy</button>
+        <button id="download">Download .md</button>
+        <span id="file" title=""></span>
+      </footer>
+    </section>
+  </main>
+  <script src="sidepanel.js" type="module"></script>
+</body>
+</html>
