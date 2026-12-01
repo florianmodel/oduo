@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Oduo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Read web pages aloud and transcribe meetings, locally on your Mac.",
   "minimum_chrome_version": "116",
   "permissions": [
