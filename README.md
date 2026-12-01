@@ -4,7 +4,7 @@ Oduo does two things, **entirely on your computer**. No audio or text leaves the
 
 1. **Transcribe meetings**: live text of Microsoft Teams, Google Meet, Zoom or any call, labelled **Me** (your mic)
    and **Others** (the call), saved as Markdown while the meeting runs. Uses
-   [Cactus Whistle](https://cactuscompute.com/blog/whistle) (17 MB open speech model, Apache-2.0). macOS only.
+   [Cactus Whistle](https://cactuscompute.com/blog/whistle) (17 MB open speech model, Apache-2.0). macOS and Windows.
 2. **Read aloud**: a screen reader for web articles and any selected text, with the current sentence
    highlighted on the page. Uses [Supertonic 3](https://github.com/supertone-oss-archive/supertonic)
    (99M-parameter open TTS model, 31 languages, about 5× faster than real time on a laptop CPU).
@@ -15,7 +15,7 @@ Oduo does two things, **entirely on your computer**. No audio or text leaves the
 | Chrome, Edge (extension) | ✓ Google Meet / any tab | ✓ articles, selections | Tested in Chrome |
 | Firefox (extension) | – | ✓ articles, selections | Experimental: builds, not yet tested in Firefox |
 | Safari (extension, built with Xcode) | – | ✓ articles, selections | Experimental: builds, not yet tested in Safari |
-| Windows (server + Edge/Chrome/Firefox extension) | – | ✓ articles, selections | Experimental: scripts untested |
+| Windows (scripts + Edge/Chrome/Firefox extension) | ✓ Teams, Zoom, any app (`transcribe.ps1`); Meet in Chrome/Edge | ✓ articles, selections | Experimental: tested with simulated audio devices only |
 
 Oduo is built from source; there is no signed download yet.
 
@@ -42,7 +42,7 @@ Oduo is built from source; there is no signed download yet.
 Creates `.venv`, installs the engines, downloads both models (Whistle ~17 MB, Supertonic ~380 MB, cached in
 `~/.cache/cactus` and `~/.cache/oduo`) and builds `build/Oduo.app`.
 
-**Windows** (read aloud only, Python 3.10+), in PowerShell:
+**Windows** (Python 3.10+), in PowerShell:
 
 ```powershell
 .\setup_windows.ps1
@@ -110,6 +110,23 @@ The extension only reads the tab you invoked it on. To read in other tabs withou
 You keep hearing the call while it is captured. Use **Copy** or **Download .md** in the panel, or open the file
 the server wrote.
 
+## Transcribe meetings (Windows, experimental)
+
+In PowerShell, in the Oduo folder:
+
+```powershell
+.\transcribe.ps1 --title "Weekly sync" --lang de
+```
+
+Oduo records what your default speakers play (the call, as **Others**, via WASAPI loopback, so it works with
+Teams, Zoom, Webex or a browser) and your default microphone (**Me**). The text appears in the window as people
+speak; **Ctrl+C** stops and saves the transcript to `Documents\Oduo Transcripts`. Options: `--no-mic` (only the
+call), `--keywords "Acme,Dana"`, `--list-devices`. The server starts by itself if it isn't running (log:
+`%LOCALAPPDATA%\Oduo\server.log`). For Google Meet you can also use the Chrome or Edge extension as on the Mac.
+
+Headphones keep your voice out of the "Others" channel. Windows has no per-app capture here: everything your
+speakers play is transcribed, so mute other audio during the call.
+
 ## Install the extension
 
 | Browser | How |
@@ -168,7 +185,8 @@ mics and background voices this cut word errors from 46% to 27% and removed phan
 | `scripts/build_extensions.sh` | Builds Chromium and Firefox packages, and the Safari app with `--safari` |
 | `scripts/make_icons.sh` | Regenerates the app icon (`mac/Resources/Oduo.icns`) and extension icons from `make_icon.swift` |
 | `setup.sh`, `run_server.sh`, `install_login_server.sh` | macOS setup and run helpers |
-| `setup_windows.ps1`, `run_server.ps1` | Windows setup and run (read aloud only) |
+| `setup_windows.ps1`, `run_server.ps1`, `transcribe.ps1` | Windows setup, server, and meeting transcription |
+| `windows/oduo_transcribe.py` | Windows capture client: speakers (loopback) and microphone to `/stream` |
 | `tests/` | Server tests (`.venv/bin/python tests/test_speak.py`) |
 | `docs/audit/` | Accessibility and UX audit reports |
 
@@ -202,10 +220,11 @@ report a problem.
 - Cactus sends anonymous usage counts by default; this project sets `CACTUS_TELEMETRY=0`.
 - Models are fetched from Hugging Face on first setup: Whistle into `~/.cache/cactus`, Supertonic 3 (pinned
   revision, from the `supertone-oss-archive` namespace) into `~/.cache/oduo/supertonic-3` (override with
-  `ODUO_TTS_MODEL_DIR`). After that everything runs offline.
+  `ODUO_TTS_MODEL_DIR`). After that everything runs offline: the server points Cactus at the downloaded files, so it
+  makes no network requests when it starts.
 - Supertone archived the Supertonic project in 2026. Oduo vendors its MIT-licensed inference code
   (`server/LICENSE-supertonic.txt`) and downloads the weights, which are under the BigScience OpenRAIL-M license
   (use restrictions apply; they are not redistributed here).
 - There is no Teams "add-in" route for local audio: Teams apps run in Microsoft's cloud and can't access
-  call audio on your Mac, so the menu bar app captures Teams' audio output instead (this also works for
+  call audio on your computer, so Oduo captures Teams' audio output instead (this also works for
   Teams in a browser: choose that browser as the meeting app).

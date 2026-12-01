@@ -2,9 +2,9 @@
 
 ## What stays local
 
-- Audio, transcripts and text that is read aloud never leave your computer. The only network traffic goes to
-  Hugging Face: the model downloads during setup, and a check for model updates when the speech engine starts.
-  No audio or text is sent.
+- Audio, transcripts and text that is read aloud never leave your computer. The only network traffic is the
+  one-time model download from Hugging Face during setup (or on first use, if a model is missing). After that
+  the server makes no network requests.
 - The server (`server/oduo_server.py`) listens on `127.0.0.1` only. It rejects WebSocket and HTTP requests
   from web pages: only requests without an `Origin` header (the Mac app) and from browser extension origins
   (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`) are accepted.

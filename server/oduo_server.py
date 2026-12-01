@@ -186,12 +186,31 @@ class Meetings:
 # --------------------------------------------------------------------------- engine
 
 
+def _use_cached_cactus_files() -> None:
+    """Points Cactus at the engine library and Whistle model it already downloaded, so starting an
+    engine makes no network requests. Without this, Cactus re-downloads a small file from Hugging
+    Face on every start (to count downloads) and checks the engine library online. Files that are
+    missing are still downloaded as usual; if Cactus' internals change, this silently does nothing."""
+    try:
+        from cactus.agent import fetch
+
+        lib = os.path.join(fetch.engine_cache_dir(), fetch.lib_name())
+        if os.path.isfile(lib):
+            os.environ.setdefault("CACTUS_LIB_PATH", lib)
+        weights = os.path.join(fetch.cache_dir(fetch.WHISTLE), fetch.base_weights(fetch.WHISTLE))
+        if os.path.isfile(weights):
+            os.environ.setdefault("CACTUS_WHISTLE_WEIGHTS", weights)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _engine_main(in_q, out_q) -> None:
     """Worker process. The Cactus runtime keeps one native streaming session per
     process (Whistle.stream holds a process-wide lock), so every live channel
     gets its own process. Protocol on in_q: (language, keywords) starts a stream,
     float32 arrays are 1 s chunks, None ends the stream; "quit" exits."""
     os.environ.setdefault("CACTUS_TELEMETRY", "0")
+    _use_cached_cactus_files()
     import cactus as _cactus
 
     parent = os.getppid()

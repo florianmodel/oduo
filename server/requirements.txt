@@ -1,5 +1,8 @@
-cactus-compute>=1.0; sys_platform == "darwin"
+# Cactus Whistle speech-to-text; engines are published for macOS, Windows and Linux (x86_64, arm64).
+cactus-compute>=4.2,<5
 websockets>=13
 numpy
 onnxruntime
 huggingface_hub
+# Windows desktop capture (system audio loopback + microphone) for windows/oduo_transcribe.py
+soundcard>=0.4.6; sys_platform == "win32"
