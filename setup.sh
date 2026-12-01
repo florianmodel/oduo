@@ -23,6 +23,6 @@ mac/build_app.sh
 
 echo
 echo "Done."
-echo "  macOS app:        open build/WhistleMeet.app   (drag it to /Applications if you like)"
+echo "  macOS app:        open build/Oduo.app   (drag it to /Applications if you like)"
 echo "  Chrome extension: chrome://extensions → Developer mode → Load unpacked → $(pwd)/chrome"
 echo "  Server only:      ./run_server.sh"

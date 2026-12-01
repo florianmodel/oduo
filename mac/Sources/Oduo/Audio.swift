@@ -62,7 +62,7 @@ final class MicCapture {
         dlog("mic device: \(device), format: \(format.sampleRate) Hz × \(format.channelCount) ch", "mic")
         stats?.update { $0.inputFormat = "\(Int(format.sampleRate)) Hz × \(format.channelCount) ch" }
         if format.sampleRate == 0 || format.channelCount == 0 {
-            throw NSError(domain: "Whistle", code: 10, userInfo: [NSLocalizedDescriptionKey:
+            throw NSError(domain: "Oduo", code: 10, userInfo: [NSLocalizedDescriptionKey:
                 "No usable microphone input (format \(format)). Check System Settings → Sound → Input."])
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
@@ -90,7 +90,7 @@ final class MicCapture {
 final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private let resampler = Resampler()
-    private let queue = DispatchQueue(label: "whistle.system-audio")
+    private let queue = DispatchQueue(label: "oduo.system-audio")
     var onSamples: (([Float]) -> Void)?
     var onError: ((Error) -> Void)?
     var stats: ChannelStats?
@@ -116,7 +116,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             dlog("  app: \(app.applicationName) [\(app.bundleIdentifier)] pid \(app.processID)", "system")
         }
         guard let display = content.displays.first else {
-            throw NSError(domain: "Whistle", code: 1, userInfo: [NSLocalizedDescriptionKey: "No display found"])
+            throw NSError(domain: "Oduo", code: 1, userInfo: [NSLocalizedDescriptionKey: "No display found"])
         }
         let filter: SCContentFilter
         if let bundleID {
@@ -124,7 +124,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             let apps = content.applications.filter { $0.bundleIdentifier == bundleID || $0.bundleIdentifier.hasPrefix(bundleID + ".") }
             dlog("capturing \(apps.count) process(es) for \(bundleID): \(apps.map { "\($0.bundleIdentifier)#\($0.processID)" })", "system")
             guard !apps.isEmpty else {
-                throw NSError(domain: "Whistle", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(bundleID) is not running"])
+                throw NSError(domain: "Oduo", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(bundleID) is not running"])
             }
             filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
         } else {

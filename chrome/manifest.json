@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Whistle Meet Transcriber",
+  "name": "Oduo",
   "version": "1.0.0",
-  "description": "Live, fully local transcription of Google Meet (or any tab) with Cactus Whistle.",
+  "description": "Live local transcription of Google Meet or any tab, running on your Mac.",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabCapture",
@@ -15,7 +15,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Whistle: transcribe this tab",
+    "default_title": "Oduo",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png",

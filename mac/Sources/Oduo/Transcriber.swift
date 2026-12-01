@@ -2,7 +2,7 @@ import Foundation
 
 let defaultPort = 47865
 
-/// One audio channel (Me / Others) streamed to the local Whistle server.
+/// One audio channel (Me / Others) streamed to the local Oduo server.
 final class Channel {
     let speaker: String
     let stats = ChannelStats()
@@ -119,10 +119,10 @@ final class ServerManager {
 
     init(port: Int) { self.port = port }
 
-    /// Repo root that contains server/whistle_server.py and .venv (baked in at build time).
+    /// Repo root that contains server/oduo_server.py and .venv (baked in at build time).
     var root: String {
-        if let env = ProcessInfo.processInfo.environment["WHISTLE_ROOT"] { return env }
-        if let r = Bundle.main.object(forInfoDictionaryKey: "WhistleRoot") as? String { return r }
+        if let env = ProcessInfo.processInfo.environment["ODUO_ROOT"] ?? ProcessInfo.processInfo.environment["WHISTLE_ROOT"] { return env }
+        if let r = Bundle.main.object(forInfoDictionaryKey: "OduoRoot") as? String { return r }
         return FileManager.default.currentDirectoryPath
     }
 
@@ -149,16 +149,16 @@ final class ServerManager {
         switch h {
         case .whistle: return
         case .foreign(let what):
-            throw NSError(domain: "Whistle", code: 5, userInfo: [NSLocalizedDescriptionKey:
-                "Port \(port) is used by another program (\(what.prefix(40))…). Quit it or set WHISTLE_PORT."])
+            throw NSError(domain: "Oduo", code: 5, userInfo: [NSLocalizedDescriptionKey:
+                "Port \(port) is used by another program (\(what.prefix(40))…). Quit it or set ODUO_PORT."])
         case .down: break
         }
         if process?.isRunning != true {
             let python = "\(root)/.venv/bin/python"
-            let script = "\(root)/server/whistle_server.py"
+            let script = "\(root)/server/oduo_server.py"
             dlog("launching server: \(python) \(script) --port \(port)", "server")
             guard FileManager.default.isExecutableFile(atPath: python) else {
-                throw NSError(domain: "Whistle", code: 3, userInfo: [
+                throw NSError(domain: "Oduo", code: 3, userInfo: [
                     NSLocalizedDescriptionKey: "Python env not found at \(python). Run setup.sh first."])
             }
             let p = Process()
@@ -188,12 +188,12 @@ final class ServerManager {
                 return
             }
             if process?.isRunning != true {
-                throw NSError(domain: "Whistle", code: 6, userInfo: [NSLocalizedDescriptionKey:
+                throw NSError(domain: "Oduo", code: 6, userInfo: [NSLocalizedDescriptionKey:
                     "Server crashed on start (exit \(lastExitStatus ?? -1)). See Diagnostics → Server log."])
             }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
-        throw NSError(domain: "Whistle", code: 4, userInfo: [
+        throw NSError(domain: "Oduo", code: 4, userInfo: [
             NSLocalizedDescriptionKey: "Server did not start in 2 min. See Diagnostics → Server log."])
     }
 

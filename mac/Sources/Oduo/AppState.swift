@@ -64,7 +64,7 @@ final class AppState: ObservableObject {
     @Published var micPermission = Permissions.microphone
     @Published var serverStatus = "not checked"
 
-    let server = ServerManager(port: Int(ProcessInfo.processInfo.environment["WHISTLE_PORT"] ?? "") ?? defaultPort)
+    let server = ServerManager(port: Int(ProcessInfo.processInfo.environment["ODUO_PORT"] ?? ProcessInfo.processInfo.environment["WHISTLE_PORT"] ?? "") ?? defaultPort)
     private var system: SystemAudioCapture?
     private var mic: MicCapture?
     private var channels: [Channel] = []
@@ -73,7 +73,7 @@ final class AppState: ObservableObject {
 
     init() {
         let info = Bundle.main.infoDictionary
-        dlog("==== WhistleMeet launched (version \(info?["CFBundleVersion"] ?? "?"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)) ====")
+        dlog("==== Oduo launched (version \(info?["CFBundleVersion"] ?? "?"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)) ====")
         dlog("bundle: \(Bundle.main.bundlePath), root: \(server.root), port: \(server.port)")
         refreshSources()
         Task { await checkHealth() }
@@ -125,7 +125,7 @@ final class AppState: ObservableObject {
     }
 
     func diagnosticsText() -> String {
-        var out = ["Whistle Meet diagnostics \(Date())",
+        var out = ["Oduo diagnostics \(Date())",
                    "Screen & System Audio Recording: \(screenPermission ? "granted" : "NOT granted")",
                    "Microphone: \(micPermission)",
                    "Server: \(serverStatus)",
@@ -202,7 +202,7 @@ final class AppState: ObservableObject {
             dlog("system audio capture failed: \(error)")
             othersCh.stop()
             status = "Can't capture \(sourceName): \(error.localizedDescription)\n"
-                + "Allow WhistleMeet in System Settings → Privacy & Security → Screen & System Audio Recording."
+                + "Allow Oduo in System Settings → Privacy & Security → Screen & System Audio Recording."
             return
         }
         system = sys
@@ -281,7 +281,7 @@ final class AppState: ObservableObject {
 
     func openTranscriptFolder() {
         let dir = transcriptFile.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
-            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Documents/Whistle Transcripts")
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Documents/Oduo Transcripts")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let f = transcriptFile { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) }
         else { NSWorkspace.shared.open(dir) }

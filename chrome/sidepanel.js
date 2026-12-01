@@ -77,7 +77,7 @@ async function start() {
   setStatus("Starting…");
   try {
     const health = await fetch($("server").value.replace(/^ws/, "http") + "/health").catch(() => null);
-    if (!health?.ok) throw new Error("The Whistle server is not running. Start the Whistle Meet Mac app, or run ./run_server.sh.");
+    if (!health?.ok) throw new Error("The Oduo server is not running. Start the Oduo Mac app, or run ./run_server.sh.");
     const info = await health.json().catch(() => null);
     if (info?.engine !== "cactus-whistle") throw new Error(`Another program is using ${$("server").value}. Change the port in Settings.`);
 
@@ -95,7 +95,7 @@ async function start() {
   } catch (e) {
     let msg = String(e?.message || e);
     if (/invoked|activeTab|permission/i.test(msg))
-      msg = "Chrome needs you to click the Whistle toolbar icon while the meeting tab is in front, then press Start.";
+      msg = "Chrome needs you to click the Oduo toolbar icon while the meeting tab is in front, then press Start.";
     setStatus(msg, true);
   } finally {
     btn.disabled = false;

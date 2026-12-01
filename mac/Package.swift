@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "WhistleMeet",
+    name: "Oduo",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "WhistleMeet",
-            path: "Sources/WhistleMeet",
+            name: "Oduo",
+            path: "Sources/Oduo",
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("AVFoundation"),

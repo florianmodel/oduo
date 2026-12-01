@@ -1,5 +1,5 @@
 // Offscreen document: captures the meeting tab ("Others") and the microphone ("Me"),
-// resamples to 16 kHz and streams both to the local Whistle server.
+// resamples to 16 kHz and streams both to the local Oduo server.
 
 const state = { recording: false, tabId: null, lines: [], partial: {}, file: null, error: null };
 let session = null;
@@ -33,7 +33,7 @@ async function openChannel(stream, speaker, opts, meeting) {
   ws.binaryType = "arraybuffer";
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;
-    ws.onerror = () => reject(new Error(`Can't reach the Whistle server at ${opts.server}. Is it running?`));
+    ws.onerror = () => reject(new Error(`Can't reach the Oduo server at ${opts.server}. Is it running?`));
   });
   ws.onmessage = (e) => onServerEvent(JSON.parse(e.data));
   ws.onclose = () => { state.partial[speaker] = ""; broadcast({ event: "update", state }); };

@@ -12,7 +12,7 @@ server re-chunks to 1 s). The server replies with JSON text frames:
     {"type": "partial", "speaker": ..., "pending": "..."}            unconfirmed tail
     {"type": "final", "speaker": ..., "start": 12.3, "text": "..."}  committed text
 
-Every meeting is written to ~/Documents/Whistle Transcripts/<date> <title>.md
+Every meeting is written to ~/Documents/Oduo Transcripts/<date> <title>.md
 as it goes. A JSON GET /health answers {"ok": true}.
 """
 
@@ -46,7 +46,7 @@ import multiprocessing as mp  # noqa: E402
 
 from audio_gate import AudioConditioner  # noqa: E402
 
-log = logging.getLogger("whistle")
+log = logging.getLogger("oduo")
 
 SAMPLE_RATE = 16_000
 CHUNK = SAMPLE_RATE  # 1 s, what Whistle.stream expects
@@ -65,7 +65,7 @@ def confident(d: dict) -> bool:
     return mean >= (MIN_MEAN_PROB_SHORT if len(words) <= 3 else MIN_MEAN_PROB)  # same speaker continuing within this gap -> same paragraph
 ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://",)
 
-DEFAULT_OUT = Path.home() / "Documents" / "Whistle Transcripts"
+DEFAULT_OUT = Path.home() / "Documents" / "Oduo Transcripts"
 
 
 # --------------------------------------------------------------------------- transcript
@@ -399,10 +399,10 @@ class Server:
 
 
 async def main() -> None:
-    p = argparse.ArgumentParser(description="Local Whistle meeting transcription server")
+    p = argparse.ArgumentParser(description="Local Oduo transcription server")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=int(os.environ.get("WHISTLE_PORT", 47865)))
-    p.add_argument("--out", type=Path, default=Path(os.environ.get("WHISTLE_OUT", DEFAULT_OUT)))
+    p.add_argument("--port", type=int, default=int(os.environ.get("ODUO_PORT") or os.environ.get("WHISTLE_PORT", 47865)))
+    p.add_argument("--out", type=Path, default=Path(os.environ.get("ODUO_OUT") or os.environ.get("WHISTLE_OUT") or DEFAULT_OUT))
     p.add_argument("--keywords", default="", help="comma-separated names/terms to bias toward")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")

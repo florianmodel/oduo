@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct WhistleMeetApp: App {
+struct OduoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var state = AppState.shared
 
@@ -38,7 +38,7 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Image(systemName: "waveform").foregroundStyle(.tint)
-                Text("Whistle Meet").font(.headline)
+                Text("Oduo").font(.headline)
                 Spacer()
                 if let started = state.startedAt {
                     Text(started, style: .timer).monospacedDigit().foregroundStyle(.red)

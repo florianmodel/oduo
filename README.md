@@ -1,4 +1,4 @@
-# Whistle Meet: local meeting transcription
+# Oduo: live local transcription
 
 Live transcription of Microsoft Teams, Google Meet, Zoom or any call, running **entirely on your Mac**
 with [Cactus Whistle](https://cactuscompute.com/blog/whistle) (a 17 MB open speech model, Apache-2.0).
@@ -7,14 +7,14 @@ No audio or text leaves the machine.
 - **macOS menu bar app**: captures a meeting app's audio (Teams, Zoom, Webex, Slack, FaceTime, a browser…) plus your mic.
 - **Chrome extension**: captures a Google Meet tab plus your mic, with a live side panel.
 - Both label speech as **Me** (your mic) and **Others** (the call), and save Markdown to
-  `~/Documents/Whistle Transcripts/` while the meeting runs.
+  `~/Documents/Oduo Transcripts/` while the meeting runs.
 - Languages: English, German, French, Spanish, Italian, Dutch, Polish (auto-detected or fixed).
 
 ```
  Teams / Zoom app ──ScreenCaptureKit──┐                    ┌─ live text → menu bar window
  Meet tab ─────────chrome.tabCapture──┤  16 kHz PCM over   │
- Microphone ───────────────────────────┤  WebSocket ──────► whistle_server.py ──► Whistle (Cactus engine)
-                                       │  127.0.0.1:47865   └─ ~/Documents/Whistle Transcripts/*.md
+ Microphone ───────────────────────────┤  WebSocket ──────► oduo_server.py ──► Whistle (Cactus engine)
+                                       │  127.0.0.1:47865   └─ ~/Documents/Oduo Transcripts/*.md
 ```
 
 ## Setup (once)
@@ -23,12 +23,12 @@ No audio or text leaves the machine.
 ./setup.sh
 ```
 
-This creates `.venv`, installs `cactus-compute`, downloads the model and builds `build/WhistleMeet.app`.
+This creates `.venv`, installs `cactus-compute`, downloads the model and builds `build/Oduo.app`.
 Needs macOS 14+, Python 3.10+ and Xcode command-line tools.
 
 ## Teams (and other desktop apps): menu bar app
 
-1. `open build/WhistleMeet.app` (or drag it to /Applications). A waveform icon appears in the menu bar.
+1. `open build/Oduo.app` (or drag it to /Applications). A waveform icon appears in the menu bar.
 2. Pick the **Meeting app** (Teams is preselected when running), language, optional title and keywords.
 3. Press **Start transcribing**. The first time, macOS asks for:
    - **Screen & System Audio Recording**: needed to hear the Teams audio. Allow it in System Settings →
@@ -43,7 +43,7 @@ The app starts the transcription server by itself and stops it when you quit.
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, choose the `chrome/` folder.
 2. The server must be running: open the Mac app, **or** run `./run_server.sh`, **or** install it as a
    login item with `./install_login_server.sh`.
-3. In your Meet tab, **click the Whistle toolbar icon** (Chrome only allows tab capture after that click).
+3. In your Meet tab, **click the Oduo toolbar icon** (Chrome only allows tab capture after that click).
    The side panel opens. Press **Start transcribing**.
 4. To include your own voice, open **Settings → Allow microphone…** once.
 
@@ -54,14 +54,14 @@ the server wrote.
 
 Open the menu bar icon → **Diagnostics**. It shows permissions, server state, and per channel the input
 format, a live level meter, seconds captured, bytes sent and lines received. **Copy** puts all of it on the
-clipboard. Detailed logs: `~/Library/Logs/WhistleMeet.log` (app) and `~/Library/Logs/WhistleMeet-server.log`.
+clipboard. Detailed logs: `~/Library/Logs/Oduo.log` (app) and `~/Library/Logs/Oduo-server.log`.
 
 - **Permissions granted but still "NOT granted"**: `setup.sh` signs the app with a local self-signed
-  certificate (kept in its own keychain file, `~/Library/Keychains/whistlemeet-signing.keychain-db`) so macOS
+  certificate (kept in its own keychain file, `~/Library/Keychains/oduo-signing.keychain-db`) so macOS
   remembers permissions across rebuilds. Without it (ad hoc signing) every rebuild counts as a new app and old
   entries stop applying while still looking switched on. To start over, reset them, grant again and reopen the app:
-  `tccutil reset ScreenCapture local.whistlemeet.app && tccutil reset Microphone local.whistlemeet.app`
-- **"Port … is used by another program"**: start with a different port, e.g. `WHISTLE_PORT=47866 open build/WhistleMeet.app`
+  `tccutil reset ScreenCapture local.oduo.app && tccutil reset Microphone local.oduo.app`
+- **"Port … is used by another program"**: start with a different port, e.g. `ODUO_PORT=47866 open build/Oduo.app`
   (and change it in the Chrome extension's Settings).
 - **Others level stays "silent"** while people talk: the chosen app may play audio through a helper process.
   Choose **All system audio** instead.
@@ -87,12 +87,12 @@ mics and background voices this cut word errors from 46% to 27% and removed phan
 
 | Path | What |
 | --- | --- |
-| `server/whistle_server.py` | Local WebSocket server; one Whistle worker process per audio channel |
+| `server/oduo_server.py` | Local WebSocket server; one Whistle model worker process per audio channel |
 | `mac/` | Swift menu bar app (ScreenCaptureKit + AVAudioEngine); `mac/build_app.sh` builds it |
 | `chrome/` | Manifest V3 extension (side panel, offscreen capture, AudioWorklet resampler) |
 | `setup.sh`, `run_server.sh`, `install_login_server.sh` | Setup and run helpers |
 
-Server options: `./run_server.sh --port 47865 --out ~/Documents/Whistle\ Transcripts --keywords "Acme,Kubernetes"`.
+Server options: `./run_server.sh --port 47865 --out ~/Documents/Oduo\ Transcripts --keywords "Acme,Kubernetes"`.
 The server only listens on 127.0.0.1 and rejects requests from web pages (only the extension's origin is allowed).
 
 ### Protocol (for other clients)

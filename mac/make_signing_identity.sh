@@ -1,17 +1,17 @@
 #!/bin/zsh
 # Creates a self-signed code-signing certificate in its own keychain file, so
-# WhistleMeet.app keeps the same identity across rebuilds and macOS remembers
+# Oduo.app keeps the same identity across rebuilds and macOS remembers
 # its Screen Recording / Microphone permissions.
 #
-# * Lives in ~/Library/Keychains/whistlemeet-signing.keychain-db, separate from
+# * Lives in ~/Library/Keychains/oduo-signing.keychain-db, separate from
 #   your login keychain; it is not added to the keychain search list and is not
 #   marked as trusted anywhere.
 # * Only used by mac/build_app.sh. Delete that file to remove it again.
 set -euo pipefail
 
-NAME="WhistleMeet Local Signing"
-KC="$HOME/Library/Keychains/whistlemeet-signing.keychain-db"
-KCPASS="whistlemeet-local"   # protects only this throwaway signing key
+NAME="Oduo Local Signing"
+KC="$HOME/Library/Keychains/oduo-signing.keychain-db"
+KCPASS="oduo-local"   # protects only this throwaway signing key
 OPENSSL=/usr/bin/openssl     # LibreSSL: writes .p12 files macOS can import
 
 if [ -f "$KC" ] && security find-certificate -c "$NAME" "$KC" >/dev/null 2>&1; then

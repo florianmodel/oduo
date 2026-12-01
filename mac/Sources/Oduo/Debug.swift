@@ -3,14 +3,14 @@ import CoreGraphics
 import Foundation
 import os
 
-/// Timestamped log to ~/Library/Logs/WhistleMeet.log (and the unified log, subsystem local.whistlemeet).
+/// Timestamped log to ~/Library/Logs/Oduo.log (and the unified log, subsystem local.oduo).
 final class DebugLog {
     static let shared = DebugLog()
-    static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/WhistleMeet.log")
-    static let serverURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/WhistleMeet-server.log")
+    static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Oduo.log")
+    static let serverURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Oduo-server.log")
 
-    private let logger = Logger(subsystem: "local.whistlemeet", category: "app")
-    private let queue = DispatchQueue(label: "whistle.log")
+    private let logger = Logger(subsystem: "local.oduo", category: "app")
+    private let queue = DispatchQueue(label: "oduo.log")
     private var handle: FileHandle?
     private let fmt: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f
