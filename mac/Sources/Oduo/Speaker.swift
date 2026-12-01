@@ -81,12 +81,19 @@ final class Speaker: ObservableObject {
     /// Informational line (what is being read, or why the clipboard was used).
     @Published private(set) var notice: String?
     @Published private(set) var needsAccessibility = false
-    /// nil until registration was attempted; false when ⌥Esc could not be registered.
+    /// nil until registration was attempted; false when the chosen shortcut could not be registered.
     @Published private(set) var hotkeyRegistered: Bool?
+    @Published var hotkey: ReadHotkey = ReadHotkey(rawValue: UserDefaults.standard.string(forKey: "readHotkey") ?? "") ?? .optionEscape {
+        didSet {
+            UserDefaults.standard.set(hotkey.rawValue, forKey: "readHotkey")
+            if hotkey != oldValue { applyHotkey() }
+        }
+    }
 
-    func setHotkeyRegistered(_ ok: Bool) {
-        hotkeyRegistered = ok
-        if !ok { announce("The Option-Escape shortcut is not available. Use the buttons in the Oduo menu instead.") }
+    func applyHotkey() {
+        let ok = GlobalHotkey.register(hotkey)
+        hotkeyRegistered = hotkey == .off ? nil : ok
+        if !ok { announce("The \(hotkey.spoken) shortcut is not available. Choose another one in Oduo Settings.") }
     }
 
     @Published var speed: Double = {
@@ -146,30 +153,33 @@ final class Speaker: ObservableObject {
         read(text, notice: notice ?? "Reading the clipboard", lead: lead)
     }
 
-    func readSelectionOrClipboard() {
-        switch SelectionReader.selectedText() {
-        case .text(let t):
-            needsAccessibility = false
-            read(t, notice: "Reading the selected text")
-        case .notTrusted:
-            needsAccessibility = true
-            let msg = "Oduo can't see selected text yet. Allow it under Accessibility in System Settings. Reading the clipboard instead."
-            readClipboard(notice: msg, lead: msg)
-        case .none:
-            needsAccessibility = false
-            readClipboard(notice: "Nothing selected \u{2014} reading the clipboard", lead: "Nothing selected. Reading the clipboard.")
+    /// Reads the text selected in the frontmost other app. Never falls back to the clipboard:
+    /// reading a stale (or secret) clipboard aloud by surprise is worse than saying nothing was found.
+    func readSelection() {
+        Task {
+            switch await SelectionReader.selectedText() {
+            case .text(let t, let app):
+                needsAccessibility = false
+                dlog("selection from \(app): \(t.count) chars", "speak")
+                read(t, notice: "Reading the selected text from \(app)")
+            case .notTrusted:
+                needsAccessibility = true
+                dlog("selection: no Accessibility permission", "speak")
+                fail("Oduo needs Accessibility permission to read selected text.")
+            case .none(let app):
+                needsAccessibility = false
+                dlog("selection: none found in \(app ?? "?")", "speak")
+                fail("No selected text found\(app.map { " in \($0)" } ?? ""). Select some text and try again, or copy it and use Read clipboard.")
+            }
         }
     }
 
-    /// Global hotkey: pause when playing or loading; otherwise read the selection (or resume if it is the same text).
+    /// Global hotkey: pause when playing or loading, resume when paused, otherwise read the selection.
     func hotkeyPressed() {
         switch state {
         case .playing, .loading: pause()
-        case .paused:
-            if case .text(let t) = SelectionReader.selectedText(), t != sentences.joined(separator: " ") {
-                readSelectionOrClipboard()
-            } else { play() }
-        default: readSelectionOrClipboard()
+        case .paused: play()
+        default: readSelection()
         }
     }
 
@@ -417,6 +427,16 @@ final class Speaker: ObservableObject {
     func openAccessibilitySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
+
+    /// Shows the system prompt, which adds Oduo to the Accessibility list, then opens that list.
+    func requestAccessibility() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if !AXIsProcessTrustedWithOptions(opts) { openAccessibilitySettings() }
+    }
+
+    func refreshAccessibility() {
+        if AXIsProcessTrusted() { needsAccessibility = false }
+    }
 }
 
 private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
@@ -427,7 +447,7 @@ private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
 // MARK: - Selected text (Accessibility API)
 
 enum SelectionReader {
-    enum Result { case text(String), notTrusted, none }
+    enum Result { case text(String, app: String), notTrusted, none(app: String?) }
 
     private static var lastOtherApp: NSRunningApplication?
 
@@ -439,35 +459,89 @@ enum SelectionReader {
         }
     }
 
-    /// Reads AXSelectedText of the focused element. Never simulates keypresses.
-    static func selectedText() -> Result {
+    /// The app the user selected text in: the frontmost app, or the last one before Oduo's menu opened.
+    static var targetApp: NSRunningApplication? {
+        NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier != getpid() ? $0 : nil } ?? lastOtherApp
+    }
+
+    /// 1. Accessibility API (works for native apps; Chromium and Electron apps are asked to expose
+    ///    their page content first). 2. If that finds nothing, a copy command sent to the app, with
+    ///    the previous clipboard contents restored right after.
+    @MainActor
+    static func selectedText() async -> Result {
         guard AXIsProcessTrusted() else { return .notTrusted }
-        var candidates: [AXUIElement] = []
-        func focused(of el: AXUIElement) -> AXUIElement? {
-            var v: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(el, kAXFocusedUIElementAttribute as CFString, &v) == .success,
-                  let v else { return nil }
-            return (v as! AXUIElement)
+        guard let app = targetApp else { return .none(app: nil) }
+        let name = app.localizedName ?? "the app"
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        // Chromium (Chrome, Edge, Arc, Brave) and Electron only build their accessibility tree on request.
+        if AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            if let t = axSelectedText(in: appEl) { return .text(t, app: name) }
+            try? await Task.sleep(for: .milliseconds(250))
         }
-        if let f = focused(of: AXUIElementCreateSystemWide()) { candidates.append(f) }
-        let other = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier != getpid() ? $0 : nil }
-            ?? lastOtherApp
-        if let other, let f = focused(of: AXUIElementCreateApplication(other.processIdentifier)) { candidates.append(f) }
-        for el in candidates {
-            var pid: pid_t = 0
-            AXUIElementGetPid(el, &pid)
-            if pid == getpid() { continue }
+        if let t = axSelectedText(in: appEl) { return .text(t, app: name) }
+        if let t = await copySelection(from: app) { return .text(t, app: name) }
+        return .none(app: name)
+    }
+
+    private static func axSelectedText(in appEl: AXUIElement) -> String? {
+        func attr(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
             var v: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXSelectedTextAttribute as CFString, &v) == .success,
+            return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+        }
+        guard let f = attr(appEl, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
+        let focused = f as! AXUIElement
+        if let s = attr(focused, kAXSelectedTextAttribute) as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return s
+        }
+        // Web views (Safari, Chrome) expose the selection as a text marker range.
+        if let range = attr(focused, "AXSelectedTextMarkerRange") {
+            var v: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(focused, "AXStringForTextMarkerRange" as CFString, range, &v) == .success,
                let s = v as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return .text(s)
+                return s
             }
         }
-        return .none
+        return nil
+    }
+
+    /// Sends Command-C to the app and reads what it copied. The previous clipboard is restored.
+    @MainActor
+    private static func copySelection(from app: NSRunningApplication) async -> String? {
+        let pb = NSPasteboard.general
+        let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
+            return copy
+        }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+            app.activate()
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        // Wait until the shortcut's own modifier keys are released, so the app sees a plain Command-C
+        // (Option-Command-C opens developer tools in browsers).
+        for _ in 0..<20 where !NSEvent.modifierFlags.intersection([.option, .control, .shift, .command]).isEmpty {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let before = pb.changeCount
+        let src = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: down)
+            e?.flags = .maskCommand
+            e?.post(tap: .cghidEventTap)
+        }
+        for _ in 0..<20 where pb.changeCount == before {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard pb.changeCount != before else { return nil }
+        let text = pb.string(forType: .string)
+        pb.clearContents()
+        if !saved.isEmpty { pb.writeObjects(saved) }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
     }
 }
 
-// MARK: - macOS Services ("Read Aloud with Oduo") and global hotkey (Option-Escape)
+// MARK: - macOS Services ("Read Aloud with Oduo") and the global read shortcut
 
 final class ServicesProvider: NSObject {
     /// NSMessage "readAloud" in the Info.plist NSServices entry.
@@ -482,20 +556,56 @@ final class ServicesProvider: NSObject {
     }
 }
 
+enum ReadHotkey: String, CaseIterable, Identifiable {
+    case optionEscape, shiftOptionEscape, controlEscape, off
+    var id: String { rawValue }
+    var symbols: String {
+        switch self {
+        case .optionEscape: return "\u{2325}\u{238B}"
+        case .shiftOptionEscape: return "\u{21E7}\u{2325}\u{238B}"
+        case .controlEscape: return "\u{2303}\u{238B}"
+        case .off: return ""
+        }
+    }
+    var spoken: String {
+        switch self {
+        case .optionEscape: return "Option-Escape"
+        case .shiftOptionEscape: return "Shift-Option-Escape"
+        case .controlEscape: return "Control-Escape"
+        case .off: return "Off"
+        }
+    }
+    var label: String { self == .off ? "Off" : "\(symbols)  \(spoken)" }
+    fileprivate var carbonModifiers: UInt32 {
+        switch self {
+        case .optionEscape: return UInt32(optionKey)
+        case .shiftOptionEscape: return UInt32(optionKey | shiftKey)
+        case .controlEscape: return UInt32(controlKey)
+        case .off: return 0
+        }
+    }
+}
+
 enum GlobalHotkey {
     private static var ref: EventHotKeyRef?
+    private static var handlerInstalled = false
 
     @discardableResult
-    static func register() -> Bool {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { Speaker.shared.hotkeyPressed() } }
-            return noErr
-        }, 1, &spec, nil, nil)
+    static func register(_ key: ReadHotkey) -> Bool {
+        if !handlerInstalled {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { Speaker.shared.hotkeyPressed() } }
+                return noErr
+            }, 1, &spec, nil, nil)
+            handlerInstalled = true
+        }
+        if let r = ref { UnregisterEventHotKey(r); ref = nil }
+        guard key != .off else { dlog("hotkey off", "speak"); return true }
         let id = EventHotKeyID(signature: OSType(0x4F445552), id: 1)   // 'ODUR'
-        let status = RegisterEventHotKey(UInt32(kVK_Escape), UInt32(optionKey), id,
+        let status = RegisterEventHotKey(UInt32(kVK_Escape), key.carbonModifiers, id,
                                          GetApplicationEventTarget(), 0, &ref)
-        dlog(status == noErr ? "hotkey Option-Escape registered" : "hotkey Option-Escape registration failed: \(status)", "speak")
+        dlog(status == noErr ? "hotkey \(key.spoken) registered" : "hotkey \(key.spoken) registration failed: \(status)", "speak")
         return status == noErr
     }
 }

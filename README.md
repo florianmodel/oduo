@@ -46,17 +46,22 @@ Creates `.venv`, installs the engines, downloads both models (Whistle ~17 MB, Su
 
 ### On the Mac
 
-Open `build/Oduo.app` (or drag it to /Applications). It starts the local server in the background.
+Open `build/Oduo.app` (or drag it to /Applications). It starts the local server in the background. On first
+launch a **setup guide** walks through the permissions (Accessibility for read aloud; Screen & System Audio
+Recording and Microphone for transcription) and the browser extension. Reopen it from **Settings**.
 
 - **Any app**: select text, then press **⌥Esc** (Option-Escape), or right-click → **Services → Read Aloud with Oduo**.
-  Press ⌥Esc again to pause. If nothing is selected, Oduo says so and reads the clipboard.
-- **Menu bar icon → Read aloud**: *Read selected text*, *Read clipboard*, play/pause, previous/next sentence,
-  stop, voice (Female 1–5, Male 1–5) and speed (0.75×–2×). The language is detected automatically.
-- Reading selected text with ⌥Esc or the menu needs **Accessibility** permission (System Settings → Privacy &
-  Security → Accessibility). The Services entry needs no permission. If the Services entry doesn't show up, log out
-  and back in once, or enable it in System Settings → Keyboard → Keyboard Shortcuts → Services.
-- If ⌥Esc is taken (for example by macOS's own *Speak selection* shortcut), the menu shows that and you can use the
-  Services entry instead.
+  Press the shortcut again to pause or resume.
+- **Menu bar icon → Read aloud tab**: *Read selected text* or *Read clipboard*, then play/pause, previous/next
+  sentence, stop and speed. The language is detected automatically.
+- **Settings** (gear icon): shortcut (⌥Esc, ⇧⌥Esc, ⌃Esc or off), voice (Female 1–5, Male 1–5), speed, a sample,
+  transcription keywords.
+- Reading selected text needs **Accessibility** permission. Oduo reads the selection through the accessibility
+  API (Chrome, Edge and Electron apps are asked to expose their page text); if an app doesn't expose it, Oduo sends
+  ⌘C to that app and puts your previous clipboard back right after. If no selection is found, Oduo says so. It
+  never falls back to reading the clipboard on its own. The Services entry needs no permission.
+- If the Services entry doesn't show up, log out and back in once, or enable it in System Settings → Keyboard →
+  Keyboard Shortcuts → Services. If the shortcut is taken, Settings shows that; pick another one.
 
 ### In the browser
 
@@ -79,7 +84,8 @@ The extension only reads the tab you invoked it on. To read in other tabs withou
 ### Teams and other desktop apps: menu bar app
 
 1. Open `build/Oduo.app`. A waveform icon appears in the menu bar.
-2. Pick the **Meeting app** (Teams is preselected when running), **Transcription language**, optional title and keywords.
+2. Switch to the **Transcribe** tab, pick the **Meeting app** (Teams is preselected when running), the
+   **Language** and an optional title. Keywords are in Settings.
 3. Press **Start transcribing**. The first time, macOS asks for:
    - **Screen & System Audio Recording**: needed to hear the Teams audio. Allow it in System Settings →
      Privacy & Security, then quit and reopen the app. Only audio is used.
@@ -111,7 +117,7 @@ add-on shortcut settings.
 
 ## Troubleshooting
 
-Open the menu bar icon → **Diagnostics**. It shows permissions, server state, and per channel the input
+Open the menu bar icon → **Diagnostics** (bottom left). It shows permissions, server state, and per channel the input
 format, a live level meter, seconds captured, bytes sent and lines received. **Copy** puts all of it on the
 clipboard. Detailed logs: `~/Library/Logs/Oduo.log` (app) and `~/Library/Logs/Oduo-server.log`.
 
@@ -153,6 +159,7 @@ mics and background voices this cut word errors from 46% to 27% and removed phan
 | `mac/` | Swift menu bar app (ScreenCaptureKit, AVAudioEngine, read aloud); `mac/build_app.sh` builds it |
 | `extension/` | Manifest V3 extension for Chrome/Edge (side panel, offscreen capture, page reader `reader.js`) |
 | `scripts/build_extensions.sh` | Builds Chromium and Firefox packages, and the Safari app with `--safari` |
+| `scripts/make_icons.sh` | Regenerates the app icon (`mac/Resources/Oduo.icns`) and extension icons from `make_icon.swift` |
 | `setup.sh`, `run_server.sh`, `install_login_server.sh` | macOS setup and run helpers |
 | `setup_windows.ps1`, `run_server.ps1` | Windows setup and run (read aloud only) |
 | `tests/` | Server tests (`.venv/bin/python tests/test_speak.py`) |

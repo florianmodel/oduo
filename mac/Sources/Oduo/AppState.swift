@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 
 struct AudioSource: Hashable, Identifiable {
@@ -141,6 +142,7 @@ final class AppState: ObservableObject {
 
     func diagnosticsText() -> String {
         var out = ["Oduo diagnostics \(Date())",
+                   "Accessibility: \(AXIsProcessTrusted() ? "granted" : "NOT granted")",
                    "Screen & System Audio Recording: \(screenPermission ? "granted" : "NOT granted")",
                    "Microphone: \(micPermission)",
                    "Server: \(serverStatus)",

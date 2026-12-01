@@ -25,10 +25,20 @@ Both were run against the first read-aloud build; the fixes below landed in the 
 | UX F6 / QW3 | README didn't mention read aloud | README rewritten for both flows and all browsers | Review |
 | UX QW4–8, 10 | Loading state, progress, labels, headings, hotkey during loading | Fixed as listed in the report | Harness / build |
 
+## Follow-up after first hands-on test
+
+- "Read selected text" read the clipboard instead of the selection in Chrome (Chromium hides page text from the
+  accessibility API until asked). Now: `AXManualAccessibility` for Chromium/Electron, text-marker ranges for web
+  views, then a ⌘C fallback that restores the clipboard. The silent clipboard fallback flagged in ux-design.md
+  is removed; "nothing selected" is an error with a next step.
+- Mac menu split into **Read aloud** / **Transcribe** tabs; voice, speed, shortcut and keywords moved to a
+  Settings window; Diagnostics is its own window; first-run setup guide with live permission status.
+  The shortcut is now selectable (⌥Esc, ⇧⌥Esc, ⌃Esc, off).
+
 ## Open (needs a person or a real device)
 
 - VoiceOver pass on the Mac app and the extension panel (announcements from a background menu bar app, status item name).
 - Real installs in Firefox and Safari (sidebar opening, optional permission prompt, Highlight API in content scripts).
 - Product decisions from ux-design.md: offscreen audio so reading survives closing the panel, a "read from here"
-  click-to-start, splitting the Mac menu into modes, whether to keep the optional all-sites permission.
+  click-to-start, whether to keep the optional all-sites permission.
 - Contrast of macOS system colors measured with Accessibility Inspector (estimated only).

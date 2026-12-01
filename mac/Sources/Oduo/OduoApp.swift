@@ -1,3 +1,4 @@
+import ApplicationServices
 import SwiftUI
 
 @main
@@ -17,6 +18,21 @@ struct OduoApp: App {
             TranscriptView().environmentObject(state)
         }
         .defaultSize(width: 460, height: 620)
+
+        Window("Oduo Settings", id: "settings") {
+            SettingsView().environmentObject(state)
+        }
+        .windowResizability(.contentSize)
+
+        Window("Oduo Diagnostics", id: "diagnostics") {
+            DiagnosticsView().environmentObject(state)
+        }
+        .windowResizability(.contentSize)
+
+        Window("Welcome to Oduo", id: "setup") {
+            SetupGuideView().environmentObject(state)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
@@ -24,6 +40,8 @@ struct OduoApp: App {
 struct MenuBarLabel: View {
     @ObservedObject var state: AppState
     @ObservedObject var speaker: Speaker
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("setupDone") private var setupDone = false
 
     private var parts: [String] {
         var p: [String] = []
@@ -53,6 +71,11 @@ struct MenuBarLabel: View {
         Image(systemName: symbol)
             .accessibilityLabel(name)
             .help(name)
+            .task {
+                guard !setupDone else { return }
+                openWindow(id: "setup")
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -67,8 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
         SelectionReader.startTracking()
-        let ok = GlobalHotkey.register()
-        MainActor.assumeIsolated { Speaker.shared.setHotkeyRegistered(ok) }
+        MainActor.assumeIsolated { Speaker.shared.applyHotkey() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -76,48 +98,116 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Opens one of the app's windows and brings it to the front (Oduo has no Dock icon).
+struct WindowOpener {
+    let openWindow: OpenWindowAction
+    func callAsFunction(_ id: String) {
+        openWindow(id: id)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+enum MenuTab: String { case read, transcribe }
+
 struct MenuView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("menuTab") private var tab: MenuTab = .read
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: "waveform").foregroundStyle(.tint)
+        let open = WindowOpener(openWindow: openWindow)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform").foregroundStyle(.tint).accessibilityHidden(true)
                 Text("Oduo").font(.headline)
                 Spacer()
                 if let started = state.startedAt {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
-                    Text(started, style: .timer).monospacedDigit()
+                    Text(started, style: .timer).monospacedDigit().font(.callout)
                         .accessibilityLabel("Recording time")
                 }
+                Button { open("settings") } label: {
+                    Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("Settings")
+                .keyboardShortcut(",", modifiers: .command)
             }
 
-            Text("Transcribe").font(.headline).accessibilityAddTraits(.isHeader)
-
-            Form {
-                Picker("Meeting app", selection: $state.sourceID) {
-                    ForEach(state.sources) { Text($0.name).tag($0.id) }
-                }
-                Toggle("Include my microphone (\"Me\")", isOn: $state.includeMic)
-                Picker("Transcription language", selection: $state.language) {
-                    ForEach(languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                TextField("Title", text: $state.title, prompt: Text("e.g. Weekly sync"))
-                TextField("Keywords", text: $state.keywords, prompt: Text("names, jargon, comma-separated"))
+            Picker("Mode", selection: $tab) {
+                Text("Read aloud").tag(MenuTab.read)
+                Text(state.isRecording ? "Transcribe \u{25CF}" : "Transcribe").tag(MenuTab.transcribe)
+                    .accessibilityLabel(state.isRecording ? "Transcribe, recording" : "Transcribe")
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch tab {
+            case .read: ReadAloudTab()
+            case .transcribe: TranscribeTab(open: open)
+            }
+
+            Divider()
+            HStack {
+                Button("Diagnostics") { open("diagnostics") }
+                Spacer()
+                Button("Quit Oduo") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
+        }
+        .padding(14)
+        .frame(width: 340)
+        .onAppear { if !state.isRecording { state.refreshSources() } }
+    }
+}
+
+struct TranscribeTab: View {
+    @EnvironmentObject var state: AppState
+    let open: WindowOpener
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("Meeting app")
+                    Picker("Meeting app", selection: $state.sourceID) {
+                        ForEach(state.sources) { Text($0.name).tag($0.id) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Language")
+                    Picker("Language", selection: $state.language) {
+                        ForEach(languages, id: \.code) { Text($0.name).tag($0.code) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Title")
+                    TextField("Title", text: $state.title, prompt: Text("Optional"))
+                        .labelsHidden()
+                }
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Toggle("Include my microphone (\u{201C}Me\u{201D})", isOn: $state.includeMic)
+                        .fixedSize()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(state.isRecording || state.isStarting)
-            .formStyle(.columns)
 
             Button {
                 state.toggle()
-                if !state.isRecording { openWindow(id: "transcript") }
+                if !state.isRecording { open("transcript") }
             } label: {
                 HStack {
                     if state.isStarting { ProgressView().controlSize(.small) }
                     Text(state.isRecording ? "Stop transcribing" : "Start transcribing")
-                        .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
             }
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
@@ -125,28 +215,18 @@ struct MenuView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(state.isStarting)
 
-            Text(state.status).font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+            if state.status != "Idle" {
+                Text(state.status).font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            Divider()
-            SpeakerSection()
-
-            Divider()
-            DiagnosticsView()
-
-            Divider()
-            HStack {
-                Button("Live transcript") { openWindow(id: "transcript"); NSApp.activate(ignoringOtherApps: true) }
+            HStack(spacing: 16) {
+                Button("Live transcript") { open("transcript") }
                 Button("Transcripts folder") { state.openTranscriptFolder() }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.link)
             .font(.callout)
         }
-        .padding(14)
-        .frame(width: 360)
-        .onAppear { if !state.isRecording { state.refreshSources() } }
     }
 }
 
@@ -235,49 +315,47 @@ struct LineView: View {
 
 struct DiagnosticsView: View {
     @EnvironmentObject var state: AppState
-    @AppStorage("showDiagnostics") private var expanded = false
 
     var body: some View {
-        DisclosureGroup("Diagnostics", isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 4) {
-                row("Screen & audio recording", state.screenPermission ? "granted" : "NOT granted", ok: state.screenPermission)
-                row("Microphone", state.micPermission, ok: state.micPermission == "granted")
-                row("Server", state.serverStatus, ok: state.serverStatus.hasPrefix("running"))
-                ForEach(state.diag.sorted(by: { $0.key < $1.key }), id: \.key) { speaker, d in
-                    Divider()
-                    let level = state.diagPeak[speaker] ?? 0
-                    HStack {
-                        Text(speaker).bold()
-                        LevelBar(peak: level)
-                        Text(dbfs(level)).monospacedDigit().frame(width: 52, alignment: .trailing)
-                    }
-                    Text("in: \(d.inputFormat ?? "no audio yet") · \(d.buffers) buffers · \(d.samples / 16000) s")
-                    Text("sent: \(d.bytesSent / 1024) KB · server msgs: \(d.messages) · lines: \(d.finals) · filtered: \(d.dropped) · \(d.connected ? "connected" : "NOT connected")")
-                    if let e = d.lastError { Label("error: \(e)", systemImage: "exclamationmark.triangle.fill") }
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            row("Accessibility (read selected text)", AXIsProcessTrusted() ? "granted" : "NOT granted", ok: AXIsProcessTrusted())
+            row("Screen & audio recording", state.screenPermission ? "granted" : "NOT granted", ok: state.screenPermission)
+            row("Microphone", state.micPermission, ok: state.micPermission == "granted")
+            row("Server", state.serverStatus, ok: state.serverStatus.hasPrefix("running"))
+            ForEach(state.diag.sorted(by: { $0.key < $1.key }), id: \.key) { speaker, d in
+                Divider()
+                let level = state.diagPeak[speaker] ?? 0
                 HStack {
-                    Button("Re-check") { Task { await state.checkHealth() } }
-                    Button("App log") { NSWorkspace.shared.open(DebugLog.url) }
-                    Button("Server log") { NSWorkspace.shared.open(DebugLog.serverURL) }
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(state.diagnosticsText(), forType: .string)
-                    }
+                    Text(speaker).bold()
+                    LevelBar(peak: level)
+                    Text(dbfs(level)).monospacedDigit().frame(width: 52, alignment: .trailing)
                 }
-                .buttonStyle(.link)
-                .padding(.top, 4)
-                if !state.screenPermission {
-                    Button("Open Screen Recording settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                    }.buttonStyle(.link)
+                Text("in: \(d.inputFormat ?? "no audio yet") · \(d.buffers) buffers · \(d.samples / 16000) s")
+                Text("sent: \(d.bytesSent / 1024) KB · server msgs: \(d.messages) · lines: \(d.finals) · filtered: \(d.dropped) · \(d.connected ? "connected" : "NOT connected")")
+                if let e = d.lastError { Label("error: \(e)", systemImage: "exclamationmark.triangle.fill") }
+            }
+            HStack {
+                Button("Re-check") { Task { await state.checkHealth() } }
+                Button("App log") { NSWorkspace.shared.open(DebugLog.url) }
+                Button("Server log") { NSWorkspace.shared.open(DebugLog.serverURL) }
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(state.diagnosticsText(), forType: .string)
                 }
             }
-            .font(.footnote)
-            .textSelection(.enabled)
+            .buttonStyle(.link)
             .padding(.top, 4)
+            if !state.screenPermission {
+                Button("Open Screen Recording settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                }.buttonStyle(.link)
+            }
         }
         .font(.callout)
-        .onChange(of: expanded) { if expanded { Task { await state.checkHealth() } } }
+        .textSelection(.enabled)
+        .padding(16)
+        .frame(width: 440, alignment: .leading)
+        .task { await state.checkHealth() }
     }
 
     private func row(_ label: String, _ value: String, ok: Bool) -> some View {

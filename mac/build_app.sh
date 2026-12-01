@@ -11,6 +11,7 @@ BIN="$(swift build -c release --show-bin-path)/Oduo"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Oduo"
+cp Resources/Oduo.icns "$APP/Contents/Resources/Oduo.icns"   # regenerate with scripts/make_icons.sh
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -21,6 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Oduo</string>
   <key>CFBundleIdentifier</key><string>local.oduo.app</string>
   <key>CFBundleExecutable</key><string>Oduo</string>
+  <key>CFBundleIconFile</key><string>Oduo</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
