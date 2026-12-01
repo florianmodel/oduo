@@ -1,0 +1,431 @@
+"""Local live-transcription server for meetings, powered by Cactus Whistle.
+
+Runs entirely on this machine. Clients (the macOS menu bar app and the Chrome
+extension) open one WebSocket per audio channel:
+
+    ws://127.0.0.1:47865/stream?meeting=<id>&speaker=<Me|Others>&lang=<en|de|...>&title=<text>
+
+and send binary frames of 16 kHz mono float32 little-endian PCM (any size; the
+server re-chunks to 1 s). The server replies with JSON text frames:
+
+    {"type": "ready", "meeting": ..., "file": ...}
+    {"type": "partial", "speaker": ..., "pending": "..."}            unconfirmed tail
+    {"type": "final", "speaker": ..., "start": 12.3, "text": "..."}  committed text
+
+Every meeting is written to ~/Documents/Whistle Transcripts/<date> <title>.md
+as it goes. A JSON GET /health answers {"ok": true}.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import datetime as dt
+import json
+import logging
+import os
+import queue
+import re
+import signal
+import threading
+import time
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+os.environ.setdefault("CACTUS_TELEMETRY", "0")
+
+import numpy as np  # noqa: E402
+import websockets  # noqa: E402
+from websockets.asyncio.server import serve  # noqa: E402
+from websockets.http11 import Response  # noqa: E402
+from websockets.datastructures import Headers  # noqa: E402
+
+import multiprocessing as mp  # noqa: E402
+
+from audio_gate import AudioConditioner  # noqa: E402
+
+log = logging.getLogger("whistle")
+
+SAMPLE_RATE = 16_000
+CHUNK = SAMPLE_RATE  # 1 s, what Whistle.stream expects
+LANGUAGES = {"en", "de", "fr", "es", "it", "nl", "pl"}
+MERGE_GAP_S = 2.0
+# Lines Whistle is unsure about are usually phantoms from background sound.
+MIN_MEAN_PROB = 0.6
+MIN_MEAN_PROB_SHORT = 0.7  # for lines of <= 3 words
+
+
+def confident(d: dict) -> bool:
+    words = d.get("words") or []
+    if not words:
+        return True
+    mean = sum(w.get("probability", 1.0) for w in words) / len(words)
+    return mean >= (MIN_MEAN_PROB_SHORT if len(words) <= 3 else MIN_MEAN_PROB)  # same speaker continuing within this gap -> same paragraph
+ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://",)
+
+DEFAULT_OUT = Path.home() / "Documents" / "Whistle Transcripts"
+
+
+# --------------------------------------------------------------------------- transcript
+
+
+@dataclass
+class Segment:
+    speaker: str
+    start: float
+    end: float
+    text: str
+
+
+@dataclass
+class Meeting:
+    id: str
+    title: str
+    started: dt.datetime
+    t0: float  # monotonic start
+    path: Path
+    segments: list[Segment] = field(default_factory=list)
+    channels: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def add(self, speaker: str, start: float, end: float, text: str) -> None:
+        with self.lock:
+            # Merge into the speaker's latest paragraph if they just kept talking.
+            for seg in reversed(self.segments):
+                if seg.speaker == speaker:
+                    long_para = len(seg.text) > 600 and seg.text.rstrip()[-1:] in ".?!"
+                    if start - seg.end <= MERGE_GAP_S and seg is self.segments[-1] and not long_para:
+                        seg.text = f"{seg.text} {text}".strip()
+                        seg.end = max(seg.end, end)
+                        self._write()
+                        return
+                    break
+            self.segments.append(Segment(speaker, start, end, text))
+            self.segments.sort(key=lambda s: s.start)
+            self._write()
+
+    def _write(self) -> None:
+        lines = [
+            f"# {self.title}",
+            "",
+            f"*{self.started:%A, %d %B %Y, %H:%M} · transcribed locally with Cactus Whistle*",
+            "",
+        ]
+        for s in self.segments:
+            lines.append(f"**[{_ts(s.start)}] {s.speaker}:** {s.text}")
+            lines.append("")
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text("\n".join(lines), encoding="utf-8")
+        tmp.replace(self.path)
+
+
+def _ts(sec: float) -> str:
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def _safe(name: str) -> str:
+    name = re.sub(r"[^\w\s.\-äöüÄÖÜß]", "", name).strip()
+    return name[:80] or "Meeting"
+
+
+class Meetings:
+    def __init__(self, out_dir: Path):
+        self.out_dir = out_dir
+        self._by_id: dict[str, Meeting] = {}
+        self._lock = threading.Lock()
+
+    def join(self, meeting_id: str, title: str) -> Meeting:
+        with self._lock:
+            m = self._by_id.get(meeting_id)
+            if m is None:
+                self.out_dir.mkdir(parents=True, exist_ok=True)
+                now = dt.datetime.now()
+                base = f"{now:%Y-%m-%d %H-%M} {_safe(title)}"
+                path = self.out_dir / f"{base}.md"
+                n = 2
+                while path.exists():
+                    path = self.out_dir / f"{base} ({n}).md"
+                    n += 1
+                m = Meeting(meeting_id, title or "Meeting", now, time.monotonic(), path)
+                m._write()
+                self._by_id[meeting_id] = m
+                log.info("meeting %s -> %s", meeting_id, path)
+            m.channels += 1
+            return m
+
+    def leave(self, m: Meeting) -> None:
+        with self._lock:
+            m.channels -= 1
+            if m.channels <= 0:
+                self._by_id.pop(m.id, None)
+                log.info("meeting %s closed (%d segments)", m.id, len(m.segments))
+
+
+# --------------------------------------------------------------------------- engine
+
+
+def _engine_main(in_q, out_q) -> None:
+    """Worker process. The Cactus runtime keeps one native streaming session per
+    process (Whistle.stream holds a process-wide lock), so every live channel
+    gets its own process. Protocol on in_q: (language, keywords) starts a stream,
+    float32 arrays are 1 s chunks, None ends the stream; "quit" exits."""
+    os.environ.setdefault("CACTUS_TELEMETRY", "0")
+    import cactus as _cactus
+
+    parent = os.getppid()
+
+    def get():
+        while True:  # exit if the server process went away
+            try:
+                return in_q.get(timeout=5)
+            except queue.Empty:
+                if os.getppid() != parent:
+                    os._exit(0)
+
+    w = _cactus.Whistle()
+    out_q.put(("ready", None))
+    while True:
+        job = get()
+        if job == "quit":
+            return
+        if not isinstance(job, tuple):
+            continue  # stray chunk / sentinel from an aborted stream
+        language, keywords = job
+
+        def chunks():
+            while True:
+                c = get()
+                if c is None or isinstance(c, str):
+                    return
+                yield c
+
+        try:
+            for d in w.stream(chunks(), language=language, keywords=keywords or None):
+                out_q.put(("result", d))
+        except Exception as e:  # surfaced to the client
+            out_q.put(("error", str(e)))
+        out_q.put(("end", None))
+
+
+class Engine:
+    def __init__(self) -> None:
+        ctx = mp.get_context("spawn")
+        self.in_q = ctx.Queue(maxsize=120)  # 2 min of audio backlog max
+        self.out_q = ctx.Queue()
+        self.proc = ctx.Process(target=_engine_main, args=(self.in_q, self.out_q), daemon=True)
+        self.proc.start()
+        kind, _ = self.out_q.get(timeout=180)  # first run may download weights
+        assert kind == "ready"
+
+    def alive(self) -> bool:
+        return self.proc.is_alive()
+
+    def run(self, language, keywords, emit) -> None:
+        """Blocking: starts a stream and forwards results to emit() until it ends."""
+        self.in_q.put((language, keywords))
+        while True:
+            try:
+                kind, d = self.out_q.get(timeout=1)
+            except queue.Empty:
+                if not self.alive():
+                    emit({"error": "transcription engine stopped"})
+                    break
+                continue
+            if kind == "end":
+                break
+            emit({"error": d} if kind == "error" else d)
+        emit(None)
+
+    def close(self) -> None:
+        try:
+            self.in_q.put_nowait("quit")
+        except Exception:
+            pass
+        self.proc.join(2)
+        if self.proc.is_alive():
+            self.proc.kill()
+
+
+class EnginePool:
+    """Warm worker processes, one per live channel, reused after hang-up."""
+
+    def __init__(self, warm: int = 2) -> None:
+        self._free: list[Engine] = []
+        self._lock = threading.Lock()
+        for _ in range(warm):
+            self._free.append(Engine())
+
+    def get(self) -> Engine:
+        with self._lock:
+            while self._free:
+                e = self._free.pop()
+                if e.alive():
+                    return e
+        return Engine()
+
+    def put(self, e: Engine) -> None:
+        if not e.alive():
+            return
+        with self._lock:
+            self._free.append(e)
+
+    def close(self) -> None:
+        with self._lock:
+            for e in self._free:
+                e.close()
+            self._free.clear()
+
+
+# --------------------------------------------------------------------------- websocket
+
+
+class Server:
+    def __init__(self, out_dir: Path, keywords: list[str]):
+        self.meetings = Meetings(out_dir)
+        self.keywords = keywords
+        self.pool = EnginePool(warm=2)  # Me + Others ready before the first call
+
+    def process_request(self, connection, request):
+        origin = request.headers.get("Origin")
+        if origin and not origin.startswith(ALLOWED_ORIGIN_PREFIXES):
+            # Block arbitrary web pages from streaming into / reading the server.
+            return connection.respond(HTTPStatus.FORBIDDEN, "origin not allowed\n")
+        path = urlparse(request.path).path
+        if path == "/health":
+            body = json.dumps({"ok": True, "engine": "cactus-whistle"}).encode()
+            headers = Headers([("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
+            return Response(200, "OK", headers, body)
+        if path != "/stream":
+            return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
+        return None
+
+    async def handler(self, ws):
+        q = parse_qs(urlparse(ws.request.path).query)
+        arg = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
+        meeting_id = arg("meeting") or f"m{int(time.time())}"
+        speaker = arg("speaker", "Speaker")[:40]
+        title = arg("title", "Meeting")
+        lang = arg("lang").lower() or None
+        if lang not in LANGUAGES:
+            lang = None
+        kw = [k.strip() for k in arg("keywords").split(",") if k.strip()] + self.keywords
+
+        meeting = self.meetings.join(meeting_id, title)
+        offset = time.monotonic() - meeting.t0  # channel's position in the meeting
+        engine = await asyncio.to_thread(self.pool.get)
+        loop = asyncio.get_running_loop()
+        out: asyncio.Queue = asyncio.Queue()
+        audio_q = engine.in_q
+
+        def emit(d):
+            loop.call_soon_threadsafe(out.put_nowait, d)
+
+        worker = threading.Thread(target=engine.run, args=(lang, kw, emit), daemon=True)
+        worker.start()
+        log.info("+ %s / %s (lang=%s)", meeting_id, speaker, lang or "auto")
+        await ws.send(json.dumps({"type": "ready", "meeting": meeting_id, "file": str(meeting.path)}))
+
+        async def sender():
+            while True:
+                d = await out.get()
+                if d is None:
+                    return
+                if "error" in d:
+                    await ws.send(json.dumps({"type": "error", "message": d["error"]}))
+                    continue
+                text = (d.get("text") or "").strip()
+                if text and not confident(d):
+                    probs = [round(w.get("probability", 0), 2) for w in d.get("words") or []]
+                    log.info("%s/%s dropped low-confidence line %r %s", meeting_id, speaker, text, probs)
+                    await ws.send(json.dumps({"type": "dropped", "speaker": speaker, "text": text}))
+                    text = ""
+                if text:
+                    words = d.get("words") or []
+                    start = offset + (words[0]["start"] if words else d.get("received", 0) - 1)
+                    end = offset + (words[-1]["end"] if words else d.get("received", 0))
+                    meeting.add(speaker, start, end, text)
+                    await ws.send(json.dumps(
+                        {"type": "final", "speaker": speaker, "start": round(start, 2), "text": text,
+                         "language": d.get("language", "")}
+                    ))
+                await ws.send(json.dumps(
+                    {"type": "partial", "speaker": speaker, "pending": d.get("pending", "")}
+                ))
+
+        send_task = asyncio.create_task(sender())
+        buf = np.zeros(0, dtype=np.float32)
+        conditioner = AudioConditioner()
+        try:
+            async for msg in ws:
+                if isinstance(msg, str):
+                    if msg == "stop":
+                        break
+                    continue
+                if len(msg) % 4:
+                    continue
+                buf = np.concatenate([buf, conditioner.process(np.frombuffer(msg, dtype="<f4"))])
+                while len(buf) >= CHUNK:
+                    chunk, buf = buf[:CHUNK].copy(), buf[CHUNK:]
+                    try:
+                        audio_q.put_nowait(chunk)
+                    except queue.Full:
+                        log.warning("%s/%s falling behind, dropping 1 s", meeting_id, speaker)
+        except websockets.ConnectionClosed:
+            pass
+        finally:
+            buf = np.concatenate([buf, conditioner.flush()])
+            st = conditioner.stats
+            log.info("%s/%s gate: %d%% of audio passed as speech", meeting_id, speaker,
+                     100 * st["open"] // max(1, st["frames"]))
+            if len(buf):
+                await asyncio.to_thread(audio_q.put, buf.copy())
+            await asyncio.to_thread(audio_q.put, None)  # end of stream -> engine flushes the tail
+            try:
+                await asyncio.wait_for(send_task, timeout=15)
+            except (asyncio.TimeoutError, websockets.ConnectionClosed):
+                send_task.cancel()
+            await asyncio.to_thread(worker.join, 15)
+            if worker.is_alive():
+                await asyncio.to_thread(engine.close)  # wedged; don't reuse
+            else:
+                self.pool.put(engine)
+            self.meetings.leave(meeting)
+            log.info("- %s / %s", meeting_id, speaker)
+
+
+async def main() -> None:
+    p = argparse.ArgumentParser(description="Local Whistle meeting transcription server")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=int(os.environ.get("WHISTLE_PORT", 47865)))
+    p.add_argument("--out", type=Path, default=Path(os.environ.get("WHISTLE_OUT", DEFAULT_OUT)))
+    p.add_argument("--keywords", default="", help="comma-separated names/terms to bias toward")
+    args = p.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    for noisy in ("httpx", "huggingface_hub", "websockets.server"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    srv = Server(args.out.expanduser(), [k.strip() for k in args.keywords.split(",") if k.strip()])
+    async with serve(srv.handler, args.host, args.port, process_request=srv.process_request,
+                     max_size=2**22, ping_interval=20):
+        log.info("Whistle server on ws://%s:%d  ->  %s", args.host, args.port, args.out)
+        stop = asyncio.get_running_loop().create_future()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            asyncio.get_running_loop().add_signal_handler(sig, stop.cancel)
+        try:
+            await stop
+        except asyncio.CancelledError:
+            pass
+        finally:
+            srv.pool.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
