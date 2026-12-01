@@ -173,7 +173,7 @@ are allowed). It never logs the text it reads aloud.
 
 **Transcription**: `ws://127.0.0.1:47865/stream?meeting=<id>&speaker=<name>&lang=<en|de|…>&title=<text>&keywords=<a,b>`:
 send binary float32 little-endian 16 kHz mono PCM, send the text `stop` to finish. You receive JSON
-`ready` / `partial` (`pending` text) / `final` (`start`, `text`) messages. Channels with the same `meeting`
+`ready` / `partial` (`pending` text) / `final` (`start`, `text`, `new_line`: false when it continues the current paragraph) messages. Channels with the same `meeting`
 id go into one transcript file.
 
 **Read aloud**: `ws://127.0.0.1:47865/speak`. The server first sends

@@ -10,7 +10,8 @@ server re-chunks to 1 s). The server replies with JSON text frames:
 
     {"type": "ready", "meeting": ..., "file": ...}
     {"type": "partial", "speaker": ..., "pending": "..."}            unconfirmed tail
-    {"type": "final", "speaker": ..., "start": 12.3, "text": "..."}  committed text
+    {"type": "final", "speaker": ..., "start": 12.3, "text": "...", "new_line": true}  committed text;
+        new_line false = continues the speaker's current paragraph (same rule as the Markdown file)
 
 Every meeting is written to ~/Documents/Oduo Transcripts/<date> <title>.md
 as it goes. A JSON GET /health answers {"ok": true, "stt": ..., "tts": ...}.
@@ -104,7 +105,8 @@ class Meeting:
     channels: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, speaker: str, start: float, end: float, text: str) -> None:
+    def add(self, speaker: str, start: float, end: float, text: str) -> bool:
+        """Adds a final; returns True when it started a new paragraph (a new timestamped line)."""
         with self.lock:
             # Merge into the speaker's latest paragraph if they just kept talking.
             for seg in reversed(self.segments):
@@ -114,11 +116,12 @@ class Meeting:
                         seg.text = f"{seg.text} {text}".strip()
                         seg.end = max(seg.end, end)
                         self._write()
-                        return
+                        return False
                     break
             self.segments.append(Segment(speaker, start, end, text))
             self.segments.sort(key=lambda s: s.start)
             self._write()
+            return True
 
     def _write(self) -> None:
         lines = [
@@ -514,10 +517,10 @@ class Server:
                     words = d.get("words") or []
                     start = offset + (words[0]["start"] if words else d.get("received", 0) - 1)
                     end = offset + (words[-1]["end"] if words else d.get("received", 0))
-                    meeting.add(speaker, start, end, text)
+                    new_line = meeting.add(speaker, start, end, text)
                     await ws.send(json.dumps(
                         {"type": "final", "speaker": speaker, "start": round(start, 2), "text": text,
-                         "language": d.get("language", "")}
+                         "new_line": new_line, "language": d.get("language", "")}
                     ))
                 await ws.send(json.dumps(
                     {"type": "partial", "speaker": speaker, "pending": d.get("pending", "")}

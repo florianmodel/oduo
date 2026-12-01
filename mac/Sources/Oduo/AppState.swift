@@ -284,8 +284,10 @@ final class AppState: ObservableObject {
         case "final":
             let text = d["text"] as? String ?? ""
             let start = d["start"] as? Double ?? 0
-            if let i = lines.lastIndex(where: { _ in true }), lines[i].speaker == speaker,
-               start - lines[i].start < 30 {
+            // The server decides paragraphs with the same rule as the saved file
+            // (speaker change, pause over 2 s, long paragraph).
+            let newLine = d["new_line"] as? Bool ?? true
+            if !newLine, let i = lines.indices.last, lines[i].speaker == speaker {
                 lines[i].text += " " + text
             } else {
                 lines.append(Line(speaker: speaker, start: start, text: text))

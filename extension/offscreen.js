@@ -13,7 +13,9 @@ function onServerEvent(d) {
     state.file = d.file;
   } else if (d.type === "final") {
     const last = state.lines[state.lines.length - 1];
-    if (last && last.speaker === d.speaker && d.start - last.start < 30) last.text += " " + d.text;
+    // The server decides paragraphs with the same rule as the saved file (speaker change, pause > 2 s, long paragraph).
+    const cont = d.new_line === undefined ? d.start - (last?.start ?? 0) < 30 : !d.new_line;
+    if (last && last.speaker === d.speaker && cont) last.text += " " + d.text;
     else state.lines.push({ speaker: d.speaker, start: d.start, text: d.text });
   } else if (d.type === "partial") {
     state.partial[d.speaker] = d.pending;
