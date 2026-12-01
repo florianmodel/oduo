@@ -25,6 +25,15 @@ extension AppState {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let services = ServicesProvider()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
+        SelectionReader.startTracking()
+        GlobalHotkey.register()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppState.shared.shutdown() }
     }
@@ -78,6 +87,10 @@ struct MenuView: View {
             Text(state.status).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            Divider()
+            SpeakerSection()
+
+            Divider()
             DiagnosticsView()
 
             Divider()
@@ -208,6 +221,7 @@ struct DiagnosticsView: View {
         HStack(alignment: .top) {
             Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(ok ? .green : .orange)
+                .accessibilityLabel(ok ? "OK" : "Warning")
             Text(label)
             Spacer()
             Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
@@ -228,5 +242,8 @@ struct LevelBar: View {
             }
         }
         .frame(height: 6)
+        .accessibilityElement()
+        .accessibilityLabel("Audio level")
+        .accessibilityValue(dbfs(peak))
     }
 }

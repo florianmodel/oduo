@@ -30,6 +30,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Oduo transcribes your side of the call ("Me") locally on this Mac.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Oduo records the meeting app's audio to transcribe it locally. No video is kept.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Read Aloud with Oduo</string></dict>
+      <key>NSMessage</key><string>readAloud</string>
+      <key>NSPortName</key><string>Oduo</string>
+      <key>NSSendTypes</key><array><string>NSStringPboardType</string><string>public.utf8-plain-text</string></array>
+    </dict>
+  </array>
   <key>OduoRoot</key><string>$ROOT</string>
 </dict>
 </plist>
