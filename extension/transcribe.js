@@ -54,6 +54,18 @@ function render(st) {
     partial.setAttribute("aria-hidden", "true");
     main.append(partial);
   }
+  // A final with new_line false grows the last line. Append only the new words as their own node,
+  // so the live log announces just those and never re-reads or resets the line.
+  const lastEl = partial.previousElementSibling;
+  const grown = renderedLines && st.lines[renderedLines - 1];
+  if (grown && lastEl?.classList.contains("line")) {
+    const body = lastEl.querySelector(".text");
+    if (grown.text.length > body.textContent.length && grown.text.startsWith(body.textContent)) {
+      body.append(document.createTextNode(grown.text.slice(body.textContent.length)));
+    } else if (grown.text !== body.textContent) {
+      body.textContent = grown.text;
+    }
+  }
   for (const l of st.lines.slice(renderedLines)) partial.before(lineEl(l.speaker, fmt(l.start), l.text, false));
   renderedLines = st.lines.length;
   partial.replaceChildren(...Object.entries(st.partial || {}).filter(([, txt]) => txt).map(([sp, txt]) => lineEl(sp, "…", txt, true)));
