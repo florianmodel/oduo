@@ -10,6 +10,7 @@ struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @ObservedObject private var speaker = Speaker.shared
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("askOnMicStart") private var askOnMicStart = true
 
     var body: some View {
         Form {
@@ -41,13 +42,15 @@ struct SettingsView: View {
 
             Section {
                 TextField("Keywords", text: $state.keywords, prompt: Text("Acme, Kubernetes, Dana"))
+                Toggle("Offer to transcribe when a call starts", isOn: $askOnMicStart)
+                    .onChange(of: askOnMicStart) { if askOnMicStart { MicWatcher.shared.requestAuthorization() } }
                 LabeledContent("Transcripts") {
                     Button("Show in Finder") { state.openTranscriptFolder() }
                 }
             } header: {
                 Text("Transcription")
             } footer: {
-                Text("Keywords are names and jargon that should be spelled exactly this way, separated by commas.")
+                Text("Keywords are names and jargon that should be spelled exactly this way, separated by commas. When another app starts using the microphone, Oduo shows a notification with Start transcribing; nothing is recorded unless you choose it.")
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

@@ -103,6 +103,10 @@ The extension only reads the tab you invoked it on. To read in other tabs withou
    - **Microphone**: for your own voice ("Me").
 4. **Live transcript** opens a window with the running text. Stop when the call ends; the file is already saved.
 
+When another app starts using the microphone (a call starting), Oduo shows a notification, *Transcribe this
+call?*, with **Start transcribing**, which picks that app as the meeting app. Nothing is recorded unless you choose
+it. Turn this off in Settings.
+
 ### Google Meet: Chrome or Edge extension
 
 1. Load the extension (below) and keep the Oduo app open (or run `./run_server.sh`, or install the server as a login

@@ -90,7 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
         SelectionReader.startTracking()
-        MainActor.assumeIsolated { Speaker.shared.applyHotkey() }
+        MainActor.assumeIsolated {
+            Speaker.shared.applyHotkey()
+            MicWatcher.shared.start()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -158,8 +161,40 @@ struct MenuView: View {
         }
         .padding(14)
         .frame(width: 340)
+        .background(MenuPanelAnchor())
         .onAppear { if !state.isRecording { state.refreshSources() } }
     }
+}
+
+/// Keeps the menu bar panel attached under the menu bar when its content changes height.
+/// AppKit resizes a window around its bottom edge, so without this, switching from the taller
+/// Transcribe tab to Read aloud leaves the panel floating far below the menu bar.
+struct MenuPanelAnchor: NSViewRepresentable {
+    final class AnchorView: NSView {
+        private var top: CGFloat?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            top = window.frame.maxY
+            let nc = NotificationCenter.default
+            observers.append(nc.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
+                self?.top = self?.window?.frame.maxY
+            })
+            observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                guard let self, let window = self.window, let top = self.top, window.frame.maxY != top else { return }
+                window.setFrameOrigin(NSPoint(x: window.frame.minX, y: top - window.frame.height))
+            })
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+    }
+
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+    func updateNSView(_ nsView: AnchorView, context: Context) {}
 }
 
 struct TranscribeTab: View {
@@ -318,9 +353,14 @@ struct DiagnosticsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            row("Accessibility (read selected text)", AXIsProcessTrusted() ? "granted" : "NOT granted", ok: AXIsProcessTrusted())
-            row("Screen & audio recording", state.screenPermission ? "granted" : "NOT granted", ok: state.screenPermission)
-            row("Microphone", state.micPermission, ok: state.micPermission == "granted")
+            row("Accessibility (read selected text)", AXIsProcessTrusted() ? "granted" : "NOT granted", ok: AXIsProcessTrusted(),
+                fix: ("Open Accessibility settings", { openPrivacy("Privacy_Accessibility") }))
+            row("Screen & audio recording", state.screenPermission ? "granted" : "NOT granted", ok: state.screenPermission,
+                fix: ("Open Screen Recording settings", { openPrivacy("Privacy_ScreenCapture") }))
+            row("Microphone", state.micPermission, ok: state.micPermission == "granted",
+                fix: state.micPermission == "not asked yet"
+                    ? ("Allow microphone\u{2026}", { Task { _ = await MicCapture.requestAccess(); await state.checkHealth() } })
+                    : ("Open Microphone settings", { openPrivacy("Privacy_Microphone") }))
             row("Server", state.serverStatus, ok: state.serverStatus.hasPrefix("running"))
             ForEach(state.diag.sorted(by: { $0.key < $1.key }), id: \.key) { speaker, d in
                 Divider()
@@ -345,27 +385,38 @@ struct DiagnosticsView: View {
             }
             .buttonStyle(.link)
             .padding(.top, 4)
-            if !state.screenPermission {
-                Button("Open Screen Recording settings") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                }.buttonStyle(.link)
-            }
         }
         .font(.callout)
         .textSelection(.enabled)
         .padding(16)
         .frame(width: 440, alignment: .leading)
         .task { await state.checkHealth() }
+        // Pick up permissions granted in System Settings when the user comes back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await state.checkHealth() }
+        }
     }
 
-    private func row(_ label: String, _ value: String, ok: Bool) -> some View {
-        HStack(alignment: .top) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(ok ? .green : .orange)
-                .accessibilityLabel(ok ? "OK" : "Warning")
-            Text(label)
-            Spacer()
-            Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+    private func openPrivacy(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+
+    /// A status line; when not OK and a fix is given, a link right under it opens the matching settings.
+    private func row(_ label: String, _ value: String, ok: Bool, fix: (String, () -> Void)? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top) {
+                Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(ok ? .green : .orange)
+                    .accessibilityLabel(ok ? "OK" : "Warning")
+                Text(label)
+                Spacer()
+                Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            }
+            if !ok, let fix {
+                Button(fix.0, action: fix.1)
+                    .buttonStyle(.link)
+                    .padding(.leading, 24)
+            }
         }
     }
 }
