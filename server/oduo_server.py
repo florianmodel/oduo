@@ -55,7 +55,7 @@ from websockets.datastructures import Headers  # noqa: E402
 
 import multiprocessing as mp  # noqa: E402
 
-from audio_gate import AudioConditioner  # noqa: E402
+from audio_gate import FRAME, AudioConditioner, SpeechTimeline  # noqa: E402
 import tts  # noqa: E402
 
 log = logging.getLogger("oduo")
@@ -75,6 +75,52 @@ def confident(d: dict) -> bool:
         return True
     mean = sum(w.get("probability", 1.0) for w in words) / len(words)
     return mean >= (MIN_MEAN_PROB_SHORT if len(words) <= 3 else MIN_MEAN_PROB)  # same speaker continuing within this gap -> same paragraph
+
+# Whistle, like Whisper, was trained on subtitled video and fills silence with what such videos
+# end on. A line is dropped when the gate heard (almost) no speech while it was said; a line that
+# is only one of these phrases needs clearly more speech than that to be kept, so a real
+# "Vielen Dank" at the end of a call survives. Subtitle credits are never meeting speech.
+MIN_SPEECH = 0.25
+PHANTOM_MIN_SPEECH = 0.8
+PHANTOM_PHRASES = {
+    "vielen dank", "dank", "danke", "danke schön", "vielen dank für ihre aufmerksamkeit",
+    "vielen dank fürs zuschauen", "danke fürs zuschauen", "bis zum nächsten mal", "tschüss",
+    "thank you", "thank you very much", "thanks for watching", "thank you for watching",
+    "merci", "merci beaucoup", "gracias", "grazie", "dank je wel", "dziękuję",
+}
+SUBTITLE_CREDITS = re.compile(
+    r"untertitel|amara\.org|copyright wdr|subtitles by|captions by|sous-titr|sottotitoli|napisy"
+)
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s.-]|(?<!\w)[.-]|[.-](?!\w)", " ", text.lower()).split())
+
+
+def collapse_repeats(text: str) -> str:
+    """'Vielen Dank. Vielen Dank. Vielen Dank.' -> 'Vielen Dank.' (repeated sentences in a row)."""
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[.!?…])\s+", text.strip()):
+        if sentence and (not out or _norm(sentence) != _norm(out[-1])):
+            out.append(sentence)
+    return " ".join(out)
+
+
+def phantom_reason(text: str, speech: float | None) -> str | None:
+    """Why a line looks like Whistle's invention rather than speech, or None to keep it.
+    speech: share of the line's time the gate heard as speech (None if unknown)."""
+    norm = _norm(text)
+    if SUBTITLE_CREDITS.search(norm):
+        return "subtitle credit"
+    if speech is None:
+        return None
+    if speech < MIN_SPEECH:
+        return "no speech"
+    if norm in PHANTOM_PHRASES and speech < PHANTOM_MIN_SPEECH:
+        return "phantom phrase"
+    return None
+
+
 ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
 # Transcription needs the cactus package (macOS); read-aloud works without it.
 STT_AVAILABLE = os.environ.get("ODUO_DISABLE_STT") != "1" and importlib.util.find_spec("cactus") is not None
@@ -509,6 +555,7 @@ class Server:
         loop = asyncio.get_running_loop()
         out: asyncio.Queue = asyncio.Queue()
         audio_q = engine.in_q
+        timeline = SpeechTimeline()  # gate decisions for the audio sent to Whistle
 
         def emit(d):
             loop.call_soon_threadsafe(out.put_nowait, d)
@@ -534,8 +581,18 @@ class Server:
                     text = ""
                 if text:
                     words = d.get("words") or []
-                    start = offset + (words[0]["start"] if words else d.get("received", 0) - 1)
-                    end = offset + (words[-1]["end"] if words else d.get("received", 0))
+                    t_start = words[0]["start"] if words else d.get("received", 0) - 1
+                    t_end = words[-1]["end"] if words else d.get("received", 0)
+                    text = collapse_repeats(text)
+                    speech = timeline.speech_fraction(t_start, t_end)
+                    reason = phantom_reason(text, speech)
+                    if reason:
+                        log.info("%s/%s dropped line (%s, speech %s) %r", meeting_id, speaker, reason,
+                                 "?" if speech is None else f"{speech:.0%}", text)
+                        await ws.send(json.dumps({"type": "dropped", "speaker": speaker, "text": text}))
+                        text = ""
+                if text:
+                    start, end = offset + t_start, offset + t_end
                     new_line = meeting.add(speaker, start, end, text)
                     await ws.send(json.dumps(
                         {"type": "final", "speaker": speaker, "start": round(start, 2), "text": text,
@@ -547,6 +604,7 @@ class Server:
 
         send_task = asyncio.create_task(sender())
         buf = np.zeros(0, dtype=np.float32)
+        flags: list[bool] = []  # gate decision per 100 ms frame of buf
         conditioner = AudioConditioner()
         try:
             async for msg in ws:
@@ -557,20 +615,25 @@ class Server:
                 if len(msg) % 4:
                     continue
                 buf = np.concatenate([buf, conditioner.process(np.frombuffer(msg, dtype="<f4"))])
+                flags += conditioner.take_flags()
                 while len(buf) >= CHUNK:
                     chunk, buf = buf[:CHUNK].copy(), buf[CHUNK:]
+                    chunk_flags, flags = flags[:CHUNK // FRAME], flags[CHUNK // FRAME:]
                     try:
                         audio_q.put_nowait(chunk)
+                        timeline.extend(chunk_flags)  # only audio Whistle actually gets
                     except queue.Full:
                         log.warning("%s/%s falling behind, dropping 1 s", meeting_id, speaker)
         except websockets.ConnectionClosed:
             pass
         finally:
             buf = np.concatenate([buf, conditioner.flush()])
+            flags += conditioner.take_flags()
             st = conditioner.stats
             log.info("%s/%s gate: %d%% of audio passed as speech", meeting_id, speaker,
                      100 * st["open"] // max(1, st["frames"]))
             if len(buf):
+                timeline.extend(flags)
                 await asyncio.to_thread(audio_q.put, buf.copy())
             await asyncio.to_thread(audio_q.put, None)  # end of stream -> engine flushes the tail
             try:

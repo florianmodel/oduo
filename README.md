@@ -173,6 +173,12 @@ background noise level is turned down by 25 dB, and lines Whistle is unsure abou
 mics and background voices this cut word errors from 46% to 27% and removed phantom phrases like
 "Vielen Dank". Diagnostics shows how many lines were filtered.
 
+Whistle still tends to fill long silences with phrases like "Vielen Dank." (a habit from training on subtitled
+video). The gate records which stretches it heard as speech, and the server drops lines Whistle wrote over
+background (under 25% speech). A line that is only such a phrase ("Vielen Dank.", "Thank you.") is kept
+only if at least 80% of its time was speech. Subtitle credits are always dropped, and repeats in a row
+("Vielen Dank. Vielen Dank.") are written once. Sound below -55 dBFS never counts as speech.
+
 ## Tips
 
 - **Headphones** give the cleanest "Me" vs "Others" split. Without them your mic also picks up the other
